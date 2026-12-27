@@ -5,6 +5,8 @@
 #------------------------#
 
 import json
+from dataclasses import dataclass
+from typing import Any
 import nltk
 from nltk.stem.lancaster import LancasterStemmer
 import numpy as np
@@ -16,6 +18,7 @@ import tensorflow as tf
 from tensorflow import keras
 import mysql.connector
 from mysql.connector import Error
+from safety import DISCLAIMER, check_red_flags, with_disclaimer
 
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
 
@@ -33,6 +36,22 @@ DESCRIPTION_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-d
 PRECAUTION_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-description", "symptom_precaution.csv")
 MODEL_PATH = os.path.join(BASE_DIR, "model.h5")
 SYMPTOM_MODEL_PATH = os.path.join(BASE_DIR, "symptom_model.h5")
+INTENT_CONFIDENCE_THRESHOLD = 0.75
+NOT_UNDERSTOOD_MESSAGE = "Sorry, I didn't understand you!"
+
+
+@dataclass
+class BotContext:
+    """Everything the bot needs to answer a message: models, vocab, and lookup data."""
+    model: Any
+    words: list
+    labels: list
+    data: dict
+    disease_data: list
+    symptom_data: list
+    symptom_model: Any
+    symptom_cols: list
+    prognosis_labels: list
 
 def load_data():
     """Loads data from intents.json and CSV files for disease and symptom lookups."""
@@ -212,8 +231,7 @@ def get_contextual_input(conversation_history, user_input):
 
 def log_exception(user_input, predicted_tag):
     """Append unrecognised inputs to exceptions.txt for review."""
-    mode = 'a' if os.path.exists('exceptions.txt') else 'w'
-    with open('exceptions.txt', mode) as f:
+    with open(EXCEPTIONS_PATH, 'a') as f:
         f.write(f'{user_input}  (Predicted category: {predicted_tag})\n')
 
 def mysql_db_connection():
@@ -287,11 +305,76 @@ def remove_disease(disease):
         print("Remove disease error: ", e)
     close_db_connection(connection, cursor)
 
+def build_context():
+    """Load all data and models (training any that are missing) into a BotContext."""
+    data, disease_data, symptom_data = load_data()
+    words, labels, docs_x, docs_y = preprocess_data(data)
+    training, output = create_training_data(words, labels, docs_x, docs_y)
+    model = load_or_train_model(training, output)
+    X_sym, y_sym, symptom_cols, prognosis_labels = load_symptom_training_data()
+    symptom_model = load_or_train_symptom_model(X_sym, y_sym, len(prognosis_labels))
+    return BotContext(model, words, labels, data, disease_data, symptom_data,
+                      symptom_model, symptom_cols, prognosis_labels)
+
+def reload_lookup_data(ctx):
+    """Refresh intents and disease/precaution lookups without retraining."""
+    ctx.data, ctx.disease_data, ctx.symptom_data = load_data()
+
+def get_response(inp, ctx, history):
+    """Produce the bot's reply to one user message.
+
+    The red-flag safety check runs first, on the raw input, and bypasses the
+    models entirely when it matches. Health-related replies always carry the
+    disclaimer.
+    """
+    red_flag = check_red_flags(inp)
+    if red_flag:
+        # Not logged and not added to history: emergency text should not be
+        # persisted, and it should not steer later intent predictions.
+        return red_flag.message
+
+    contextual_input = get_contextual_input(history, inp)
+    results = ctx.model.predict(bag_of_words(contextual_input, ctx.words), verbose=0)[0]
+    results_index = int(np.argmax(results))
+    tag = ctx.labels[results_index]
+
+    if results[results_index] <= INTENT_CONFIDENCE_THRESHOLD:
+        log_exception(inp, tag)
+        return NOT_UNDERSTOOD_MESSAGE
+
+    response = ""
+    if tag == "symptom_check":
+        symptoms_found = extract_symptoms(inp, ctx.symptom_cols)
+        if not symptoms_found:
+            response = ("I couldn't identify any symptoms in what you described. "
+                        "Try listing them, e.g. 'I have itching, skin rash, and high fever'.")
+        else:
+            vec = build_symptom_vector(symptoms_found, ctx.symptom_cols)
+            disease, confidence = predict_disease_from_symptoms(
+                ctx.symptom_model, vec, ctx.prognosis_labels)
+            readable = ', '.join(s.replace('_', ' ') for s in symptoms_found)
+            response = (f"Based on your symptoms ({readable}), "
+                        f"the closest match is: {disease} "
+                        f"(confidence: {confidence:.0%}).")
+    elif tag == "disease_info":
+        response = check_disease_info(ctx.disease_data, extract_entity_from_input(inp))
+    elif tag == "symptom_info":
+        response = check_symptom_info(ctx.symptom_data, extract_entity_from_input(inp))
+    else:
+        for tg in ctx.data["intents"]:
+            if tg["tag"] == tag:
+                response = random.choice(tg["responses"])
+
+    response = with_disclaimer(response, tag)
+    update_history(history, inp, response)
+    return response
+
 # Main chat function
-def chat(model, words, labels, data, disease_data, symptom_data,
-         symptom_model, symptom_cols, prognosis_labels):
+def chat(ctx):
     """Main chatbot loop."""
     print("Welcome to TriageBot to help you with your health needs.")
+    print(DISCLAIMER)
+    print("If you think you are having a medical emergency, call 911 (or your local emergency number) now.")
     print("Please let us know how you are feeling (type /bye to stop or /retrain to retrain)!")
     print("You may also /add_disease or /remove_disease to update the base data.")
     while True:
@@ -301,15 +384,11 @@ def chat(model, words, labels, data, disease_data, symptom_data,
             break
 
         elif inp.lower() == "/retrain":
-            data, disease_data, symptom_data = load_data()
-            words, labels, docs_x, docs_y = preprocess_data(data)
-            training, output = create_training_data(words, labels, docs_x, docs_y)
-            for f in ('model.h5', 'symptom_model.h5'):
+            for f in (MODEL_PATH, SYMPTOM_MODEL_PATH):
                 if os.path.exists(f):
                     os.remove(f)
-            model = load_or_train_model(training, output)
-            X_sym, y_sym, symptom_cols, prognosis_labels = load_symptom_training_data()
-            symptom_model = load_or_train_symptom_model(X_sym, y_sym, len(prognosis_labels))
+            new_ctx = build_context()
+            ctx.__dict__.update(new_ctx.__dict__)
             continue
 
         elif inp.lower().startswith("/add_disease"):
@@ -319,7 +398,7 @@ def chat(model, words, labels, data, disease_data, symptom_data,
                 continue
             _, disease, description = parts
             add_disease(disease, description)
-            data, disease_data, symptom_data = load_data()
+            reload_lookup_data(ctx)
             continue
 
         elif inp.lower().startswith("/remove_disease"):
@@ -329,54 +408,12 @@ def chat(model, words, labels, data, disease_data, symptom_data,
                 continue
             _, disease = parts
             remove_disease(disease)
-            data, disease_data, symptom_data = load_data()
+            reload_lookup_data(ctx)
             continue
 
         else:
-            contextual_input = get_contextual_input(conversation_history, inp)
-            results = model.predict([bag_of_words(contextual_input, words)], verbose=0)[0]
-            results_index = np.argmax(results)
-            tag = labels[results_index]
-
-            if results[results_index] > 0.75:
-                response = ""
-                if tag == "symptom_check":
-                    symptoms_found = extract_symptoms(inp, symptom_cols)
-                    if not symptoms_found:
-                        response = ("I couldn't identify any symptoms in what you described. "
-                                    "Try listing them, e.g. 'I have itching, skin rash, and high fever'.")
-                    else:
-                        vec = build_symptom_vector(symptoms_found, symptom_cols)
-                        disease, confidence = predict_disease_from_symptoms(
-                            symptom_model, vec, prognosis_labels)
-                        readable = ', '.join(s.replace('_', ' ') for s in symptoms_found)
-                        response = (f"Based on your symptoms ({readable}), "
-                                    f"the closest match is: {disease} "
-                                    f"(confidence: {confidence:.0%}). "
-                                    "Please consult a doctor for a proper diagnosis.")
-                elif tag == "disease_info":
-                    disease_name = extract_entity_from_input(inp)
-                    response = check_disease_info(disease_data, disease_name)
-                elif tag == "symptom_info":
-                    symptom_name = extract_entity_from_input(inp)
-                    response = check_symptom_info(symptom_data, symptom_name)
-                else:
-                    for tg in data["intents"]:
-                        if tg["tag"] == tag:
-                            response = random.choice(tg["responses"])
-                print(f"{response}")
-                update_history(conversation_history, inp, response)
-            else:
-                print("Sorry, I didn't understand you!")
-                log_exception(inp, tag)
+            print(get_response(inp, ctx, conversation_history))
 
 # Main execution
 if __name__ == "__main__":
-    data, disease_data, symptom_data = load_data()
-    words, labels, docs_x, docs_y = preprocess_data(data)
-    training, output = create_training_data(words, labels, docs_x, docs_y)
-    model = load_or_train_model(training, output)
-    X_sym, y_sym, symptom_cols, prognosis_labels = load_symptom_training_data()
-    symptom_model = load_or_train_symptom_model(X_sym, y_sym, len(prognosis_labels))
-    chat(model, words, labels, data, disease_data, symptom_data,
-         symptom_model, symptom_cols, prognosis_labels)
+    chat(build_context())
