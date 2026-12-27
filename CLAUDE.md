@@ -4,13 +4,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Running the Chatbot
 
-Activate the venv first, then run from the project root (required — `intents.json` and `source_data/` paths are relative):
+Code lives in `src/`; data paths are resolved relative to `src/chatbot.py`, so it can be run from anywhere:
 
 ```bash
-.venv/Scripts/python.exe chatbot.py
+.venv/Scripts/python.exe src/chatbot.py
 ```
 
-To force model retraining, delete `model.h5` before running. The chatbot also accepts `/retrain` as a runtime command.
+To force model retraining, delete `src/model.h5` / `src/symptom_model.h5` before running. The chatbot also accepts `/retrain` as a runtime command.
+
+## Running Tests
+
+```bash
+.venv/Scripts/python.exe -m pytest            # full suite (config in pytest.ini)
+.venv/Scripts/python.exe -m pytest -m "not slow"   # skip tests that load the trained .h5 models
+```
+
+Tests live in `src/tests/`. `conftest.py` provides stub models so `get_response()` can be tested deterministically, and redirects `exceptions.txt` writes to a temp dir.
+
+## Safety Layer (`src/safety.py`)
+
+- `check_red_flags(text)` runs on raw input **before** any model in `get_response()`. A match returns an emergency (911) or crisis (988) message and bypasses the ML pipeline; it is not logged or added to history. It intentionally over-triggers (no negation handling).
+- `with_disclaimer(response, tag)` appends the "not a medical diagnosis" disclaimer to every response whose tag is in `TRIAGE_TAGS`.
 
 ## Dependencies
 
@@ -57,6 +71,7 @@ A MongoDB version of all data exists in `mongodb/` but is not wired into the cha
 
 ## Known Issues / In-Progress Work
 
-- `TestChatBot.py` is a scratch/exploration file, not a runnable test suite — it contains disconnected code snippets and will error if run directly.
+- Contextual intent prediction prepends the whole conversation history to the bag-of-words input, so earlier turns can override the current one (e.g. "What is Malaria?" after a symptom check is classified as `symptom_check`). Planned fix: Phase 1 embedding-based routing.
+- `Training.csv` spells `Dimorphic hemmorhoids(piles)` while `symptom_Description.csv` has `Dimorphic hemorrhoids(piles)`; tracked by a strict-xfail test.
 - `merged_model()` in `chatbot.py` exists but is commented out; it was intended to combine the intents model with the disease DB model.
 - `create_db_model()` uses hardcoded placeholder labels and is not integrated into the main pipeline.
