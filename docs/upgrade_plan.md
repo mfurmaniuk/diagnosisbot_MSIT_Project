@@ -1,6 +1,6 @@
 # TriageBot Upgrade Plan: From Bag-of-Words Chatbot to Hybrid AI Triage Assistant
 
-**Status:** Proposed
+**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14)
 **Date:** 2026-09-04
 **Deciders:** Michael (project owner)
 
@@ -142,7 +142,7 @@ Current research on AI health chatbots is fairly consistent on this: hallucinate
 
 Durations assume a part-time/evenings-and-weekends pace — treat them as relative ordering more than a hard calendar; compress or stretch to your own schedule.
 
-**Phase 0 — Safety foundation (~1 week).** Add the red-flag short-circuit and persistent disclaimer before touching any modeling. Convert `TestChatBot.py` from scratch code into a real `pytest` suite covering the existing symptom→disease pipeline, so later changes have a regression check. *Skill focus: testing discipline, safety-first design.*
+**Phase 0 — Safety foundation (~1 week). ✅ Done (PR #14).** Add the red-flag short-circuit and persistent disclaimer before touching any modeling. Convert `TestChatBot.py` from scratch code into a real `pytest` suite covering the existing symptom→disease pipeline, so later changes have a regression check. *Skill focus: testing discipline, safety-first design.*
 
 **Phase 1 — Modernize the local pipeline (~2–3 weeks).** Swap bag-of-words intent classification for sentence-embedding similarity. Improve symptom extraction beyond exact substring matching (fuzzy matching / a synonyms table). Flip the default data path to MySQL, keep CSV as fallback. Finish or deliberately retire `merged_model()` and `create_db_model()` rather than leaving them half-done. *Skill focus: modern NLP techniques, data-layer architecture.*
 
