@@ -14,7 +14,8 @@ from claude_assistant import PRIVACY_NOTICE, AssistantUnavailable, load_assistan
 from data_layer import (COMMON_NAMES, add_disease, canonical_disease_name, load_lookup_data,
                         load_severity, remove_disease)
 from intent_router import IntentRouter, load_encoder
-from safety import DISCLAIMER, check_red_flags, check_symptom_red_flags, with_disclaimer
+from safety import (CRISIS_MESSAGE, DENIAL_REMINDER, DISCLAIMER, EMERGENCY_MESSAGE, check_red_flags,
+                    check_symptom_red_flags, remove_denials, with_disclaimer)
 from symptom_model import (CLEAR_MATCH_CONFIDENCE, SYMPTOM_MODEL_PATH, build_symptom_vector,
                            load_or_train_symptom_model, load_symptom_training_data, rank_diseases)
 from symptoms import extract_symptoms, load_synonyms, tokenize
@@ -170,14 +171,22 @@ def get_response(inp, ctx, history):
     """
     # Emergency text is not logged and not added to history: it should not be
     # persisted.
-    red_flag = check_red_flags(inp)
+    to_check, denied = remove_denials(inp)
+    red_flag = check_red_flags(to_check)
     if red_flag:
         return red_flag.message
-    symptoms_found = extract_symptoms(inp, ctx.symptom_cols, ctx.synonyms)
+    symptoms_found = extract_symptoms(to_check, ctx.symptom_cols, ctx.synonyms)
     red_flag = check_symptom_red_flags(symptoms_found)
     if red_flag:
         return red_flag.message
 
+    response = answer(inp, symptoms_found, denied, ctx, history)
+    if denied and response not in (EMERGENCY_MESSAGE, CRISIS_MESSAGE):
+        response = f"{response}\n{DENIAL_REMINDER}"
+    return response
+
+def answer(inp, symptoms_found, denied, ctx, history):
+    """Answer a message that passed the red-flag checks, with Claude or locally."""
     tag, similarity = ctx.router.predict(inp)
     small_talk = (not symptoms_found and tag in SMALL_TALK_TAGS
                   and similarity >= SMALL_TALK_SIMILARITY)
@@ -187,6 +196,9 @@ def get_response(inp, ctx, history):
             return response
 
     tag, understood = choose_intent(tag, similarity, symptoms_found)
+    if denied and not understood:
+        # "No chest pain" is about symptoms, even though it names none to check.
+        tag, understood = "symptom_check", True
     if not understood:
         log_exception(inp, tag)
         return NOT_UNDERSTOOD_MESSAGE

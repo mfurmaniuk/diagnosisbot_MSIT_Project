@@ -4,9 +4,10 @@ Pure code, no models: this runs BEFORE any classifier sees the user's input.
 If a red-flag phrase is found, the bot replies with an urgent-care message and
 the ML pipeline is bypassed entirely.
 
-Design choice: this filter deliberately errs toward false positives. It does
-not try to understand negation ("I have no chest pain" still triggers), because
+Design choice: this filter deliberately errs toward false positives, because
 missing a real emergency is far worse than over-warning about a non-emergency.
+Only a plain denial of a listed warning sign ("no chest pain") is let through,
+see remove_denials(). Anything less clear still triggers.
 """
 
 import re
@@ -123,6 +124,60 @@ def check_red_flags(text: str) -> Optional[RedFlag]:
         if any(p.search(normalized) for p in patterns):
             return RedFlag(category=category, message=message)
     return None
+
+
+# --- Denied warning signs ---
+# A closed grammar on purpose: a denial counts only if the whole clause fits it.
+# Signs people can observe. Conclusions ("I'm not having a heart attack") are
+# left out, and so is everything about self-harm: those always trigger.
+_SIGN = (r"(?:chest (?:pains?|pressure|tightness)|pain in (?:my|the) chest"
+         r"|(?:difficulty|trouble) breathing|short(?:ness)? of breath|breathlessness"
+         r"|slurred speech|slurring|(?:face|facial) drooping|drooping face"
+         r"|(?:weakness|numbness) on one side(?: of (?:my|the) (?:body|face))?"
+         r"|fainting|seizures?|convulsions?"
+         r"|(?:coughing|vomiting|throwing) up blood|vomiting blood)")
+# Harmless symptoms that may share a list with a sign: "no fever or chest pain".
+_OTHER = (r"(?:fever|chills|cough|nausea|vomiting|headache|dizziness|rash|confusion|numbness"
+          r"|weakness|sweating|stiff neck|vision (?:changes|problems)|blurred vision)")
+_NEGATION = (r"(?:no|(?:do not|don'?t) (?:have|feel)|(?:have not|haven'?t) (?:had|got)"
+             r"|not (?:having|experiencing|feeling))(?: any)?")
+_DENIAL = re.compile(
+    # Start of a clause. "No, chest pain" is not a denial: the comma ends the "no".
+    r"(?:^|(?<=[.,;!])|(?<=\bbut)|(?<=\band))\s*"
+    r"(?:(?:and|but|also|i|i'?m|i am|i have|i'?ve got|there is|there'?s) )*"
+    rf"{_NEGATION} (?:{_SIGN}|{_OTHER})"
+    # Only "or" and "nor" carry the "no" along: "no fever and chest pain" may
+    # well mean that there is chest pain.
+    rf"(?: n?or (?:no |any )?(?:{_SIGN}|{_OTHER}))*"
+    r"(?: at all| either| whatsoever)?"
+    # End of a clause. "No chest pain until today" and "no chest pain?" do not fit.
+    r"(?=\s*(?:$|[.,;!])| but\b| and\b)")
+_SIGN_PATTERN = re.compile(rf"\b{_SIGN}\b")
+# If the rest of the message has any of these, the denial may be partial, out of
+# date or taken back ("no chest pain, but my chest feels odd"), so it is ignored.
+_DOUBT = re.compile(
+    r"\b(?:chest|heart|breath\w*|speech|speak\w*|talk\w*|words|face|arms?|jaw|blood|one side"
+    r"|pressure|tight\w*|squeez\w*|crush\w*|heavy|heaviness"
+    r"|until|till|unless|except|any ?more|longer|now|yesterday|earlier|before|again|used to"
+    r"|started|stopped|gone|went away|comes and goes|wait|actually|kidding|joking|lying|lied"
+    r"|more (?:of|like))\b")
+
+DENIAL_REMINDER = ("I understood that you do not have the warning sign you mentioned. If you do, "
+                   "or if that changes, call 911 (or your local emergency number) right away.")
+
+
+def remove_denials(text: str) -> tuple[str, bool]:
+    """Cut plainly denied warning signs out of a message.
+
+    Returns (text to check for emergencies, whether anything was cut). When it
+    was, show DENIAL_REMINDER, in case the message was misread.
+    """
+    normalized = _normalize(text)
+    remaining = _DENIAL.sub(
+        lambda m: " , " if _SIGN_PATTERN.search(m.group()) else m.group(), normalized)
+    if remaining == normalized or _DOUBT.search(remaining):
+        return text, False
+    return remaining, True
 
 
 # Training.csv symptoms that match the emergency categories above. The phrase

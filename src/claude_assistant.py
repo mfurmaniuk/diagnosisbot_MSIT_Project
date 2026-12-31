@@ -42,7 +42,11 @@ that only someone else has unless they are asking about that person.
 - If the description is too vague to match any listed symptom, ask one short question instead.
 - When they ask about a disease, or about treating it, call lookup_disease.
 - If the person may be in immediate danger, or mentions suicide or self-harm, call \
-show_emergency_message at once, without checking anything else. When unsure, call it.
+show_emergency_message at once, without checking anything else. When unsure, call it. Judge \
+this by what the person tells you, never by which conditions check_symptoms lists.
+- If common symptoms could have a serious cause but the person has described no warning sign, \
+ask about the specific warning signs, and say to call emergency services if they have any. If \
+they then confirm one, call show_emergency_message.
 
 About check_symptoms results: the percentages say how well the symptoms fit each condition in \
 a small dataset. They are not the chance of having it, and they ignore how common a condition \
