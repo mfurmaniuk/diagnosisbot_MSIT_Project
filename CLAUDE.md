@@ -27,6 +27,8 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 - `check_symptom_red_flags(symptoms)` runs right after symptom extraction and catches emergencies the phrase rules miss ("chest pian", "my chest hurts"). Same handling: no logging, no history.
 - `with_disclaimer(response, tag)` appends the "not a medical diagnosis" disclaimer to every response whose tag is in `TRIAGE_TAGS`.
 
+- With Claude on, `check_symptoms` in `claude_assistant.py` applies `check_symptom_red_flags()` again, and Claude can call `show_emergency_message`. Both end the turn with the fixed text, and nothing is added to history.
+
 ## Dependencies
 
 ```bash
@@ -41,8 +43,11 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 
 1. **Red flags** (`safety.py`) on the raw text.
 2. **Symptom extraction** (`symptoms.py`): exact phrases, then the synonyms table `db/symptom_synonyms.json`, then conservative typo matching. Longest phrase wins. No negation handling ("no fever" counts as fever). Extracted emergency symptoms also stop here.
-3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `src/db/exceptions.txt` (git-ignored: it holds raw user messages). If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used; history is recorded but not used for routing.
-4. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.py`) and names one disease only at `CLEAR_MATCH_CONFIDENCE` or above, otherwise it lists the top three; `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
+3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `src/db/exceptions.txt` (git-ignored: it holds raw user messages). If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used for routing; history is only sent to Claude.
+4. **Claude, if on** (`claude_assistant.py`): answers everything except small talk at `SMALL_TALK_SIMILARITY` or above. On any failure `AssistantUnavailable` is raised and the steps below answer instead.
+5. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.py`) and names one disease only at `CLEAR_MATCH_CONFIDENCE` or above, otherwise it lists the top three; `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
+
+**Claude layer (`claude_assistant.py`)** is off unless `TRIAGEBOT_ASSISTANT=claude`, because it sends messages to Anthropic's API. Claude may state only what its tools return (`check_symptoms`, `lookup_disease`, `show_emergency_message`); the prompt asks for this, code does not verify it. Code adds the disclaimer. Earlier turns are sent as text only: thinking blocks are valid only in an unchanged conversation, and history drops old turns. Within a turn, append `response.content` unchanged. Run tools only when `stop_reason` is `tool_use`. Tests use a fake client; never call the real API from the test suite.
 
 **Data layer (`data_layer.py`)** loads descriptions and treatments from MySQL, falling back to CSV for both if MySQL is unreachable or a table is empty. `canonical_disease_name()` unifies the different spellings used by Training.csv, the CSVs and MySQL; add new variants to `_NAME_VARIANTS`, and everyday names ("piles", "UTI") to `COMMON_NAMES`. `prognosis_labels` stays raw because its order must match the trained model. Conflicting treatment rows for one disease are ignored with a warning.
 

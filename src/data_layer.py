@@ -20,6 +20,7 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 _DESCRIPTION_DIR = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-description")
 DESCRIPTION_CSV = os.path.join(_DESCRIPTION_DIR, "symptom_Description.csv")
 PRECAUTION_CSV = os.path.join(_DESCRIPTION_DIR, "symptom_precaution.csv")
+SEVERITY_CSV = os.path.join(_DESCRIPTION_DIR, "Symptom_severity.csv")
 
 # Training.csv, the lookup CSVs and MySQL spell some diseases differently.
 # Every known variant maps to one display name.
@@ -166,6 +167,15 @@ def load_lookup_data():
             print("MySQL is not available; using the bundled CSV data instead.")
         rows = _load_from_csv()
     return _clean(*rows)
+
+
+def load_severity():
+    """Return {symptom in plain words: severity from 1 to 7}, always from the CSV."""
+    severity = {}
+    for symptom, level in pd.read_csv(SEVERITY_CSV).itertuples(index=False, name=None):
+        name = _name_key(symptom.replace("_", " "))
+        severity[name] = max(int(level), severity.get(name, 0))
+    return severity
 
 
 # --- Writing ------------------------------------------------------------------

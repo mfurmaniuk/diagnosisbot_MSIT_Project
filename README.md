@@ -24,6 +24,16 @@ From a MySQL Workbench run the files in the sql_scripts directory
 - Insert the necessary data
 - If your database was loaded before the treatment fix, also run 03_fix_treatment_names.sql
 
+## Better conversations with Claude (optional)
+By default everything runs on your machine. If you turn Claude on, it understands free-form descriptions and follow-up questions, and explains the results. The disease matching still comes from the local symptom model, and the disease information from your database.
+
+1. Get an API key from https://platform.claude.com and set ANTHROPIC_API_KEY in src/.env. Never commit that file.
+2. Set TRIAGEBOT_ASSISTANT=claude in src/.env.
+
+**Privacy and cost:** with Claude on, your messages and up to 10 earlier exchanges are sent to Anthropic's API, and usage is billed to your key. The default model, Claude Opus 5.6, needs 30-day data retention on Anthropic's side. Messages that trigger the built-in emergency check are never sent, and neither is simple small talk such as "hello".
+
+If Claude cannot be reached, the chatbot says so and answers locally. To use another Claude model, set TRIAGEBOT_CLAUDE_MODEL.
+
 ## Running the Chatbot
 Run the Chatbot using the Python script, which loads the disease data from MySQL and the Patterns and Responses from the intents.json file
 From a Workbench run the chatbot.py script
@@ -51,7 +61,7 @@ From the project root, run all the tests:
 ```
 .venv/Scripts/python.exe -m pytest
 ```
-The tests use the CSV files or a fake connection, so they do not need MySQL and never change your database.
+The tests use the CSV files or a fake connection, so they do not need MySQL and never change your database. They never call the Claude API either.
 
 Useful options:
 

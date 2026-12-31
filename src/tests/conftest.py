@@ -5,6 +5,8 @@ import pytest
 
 # Tests must not depend on a local MySQL server. Set before chatbot is imported.
 os.environ["TRIAGEBOT_DATA_SOURCE"] = "csv"
+# Nor may they send anything to the Claude API, whatever src/.env says.
+os.environ["TRIAGEBOT_ASSISTANT"] = "off"
 
 import chatbot
 import symptom_model as symptom_model_module
