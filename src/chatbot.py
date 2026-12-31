@@ -192,19 +192,41 @@ def get_response(inp, ctx, history):
     update_history(history, inp, response)
     return response
 
+# (usage, description, administrative). Shown at startup and by /help.
+COMMANDS = [
+    ("/help", "Show this list", False),
+    ("/bye", "Exit the chatbot", False),
+    ("/retrain", "Retrain the symptom model and reload all data", True),
+    ("/add_disease|<name>|<description>", "Add a disease to the MySQL database", True),
+    ("/remove_disease|<name>", "Remove a disease from the MySQL database", True),
+]
+
+def command_help():
+    """Return the list of available commands as text."""
+    width = max(len(usage) for usage, _, _ in COMMANDS)
+    lines = []
+    for title, wanted in (("Commands:", False), ("Admin commands:", True)):
+        lines.append(title)
+        lines += [f"  {usage:<{width}}  {description}"
+                  for usage, description, admin in COMMANDS if admin == wanted]
+    return "\n".join(lines)
+
 # Main chat function
 def chat(ctx):
     """Main chatbot loop."""
     print("Welcome to TriageBot to help you with your health needs.")
     print(DISCLAIMER)
     print("If you think you are having a medical emergency, call 911 (or your local emergency number) now.")
-    print("Please let us know how you are feeling (type /bye to stop or /retrain to retrain)!")
-    print("You may also /add_disease or /remove_disease to update the base data.")
+    print(command_help())
+    print("Please let us know how you are feeling!")
     while True:
-        inp = input("Patient: ")
+        inp = input("Patient (/help for commands): ").strip()
         if inp.lower() == "/bye":
             print("Goodbye!")
             break
+
+        elif inp.lower() == "/help":
+            print(command_help())
 
         elif inp.lower() == "/retrain":
             if os.path.exists(SYMPTOM_MODEL_PATH):
@@ -232,6 +254,10 @@ def chat(ctx):
             remove_disease(disease)
             reload_lookup_data(ctx)
             continue
+
+        elif inp.startswith("/"):
+            print(f"Unknown command: {inp.split('|')[0]}")
+            print(command_help())
 
         else:
             print(get_response(inp, ctx, conversation_history))

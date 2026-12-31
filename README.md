@@ -35,3 +35,39 @@ Or when in the venv
 
 ## Interactions
 Feel free to check on the chatbot, ask about diseases, or tell it how you are feeling.
+
+Commands you can type at the prompt:
+
+| Command | What it does |
+|---|---|
+| `/help` | Show the list of commands |
+| `/bye` | Exit the chatbot |
+| `/retrain` | Admin: retrain the symptom model and reload all data |
+| `/add_disease\|<name>\|<description>` | Admin: add a disease to the MySQL database |
+| `/remove_disease\|<name>` | Admin: remove a disease from the MySQL database |
+
+## Running the Tests
+From the project root, run all the tests:
+```
+.venv/Scripts/python.exe -m pytest
+```
+The tests use the CSV files or a fake connection, so they do not need MySQL and never change your database.
+
+Useful options:
+
+| Add to the command | What it does |
+|---|---|
+| `-m "not slow"` | Only the fast tests, which do not load the real models |
+| `-m slow` | Only the tests that use the real symptom and embedding models |
+| `src/tests/test_symptoms.py` | Only one file |
+| `-k thyroid` | Only tests whose name or inputs contain a word |
+| `-v` | List each test by name |
+| `-x` | Stop at the first failure |
+
+The slow tests download the embedding model (about 90 MB) if it is not already on your machine.
+
+To measure how accurate the symptom model is, run the evaluation (about 40 seconds):
+```
+.venv/Scripts/python.exe src/evaluate_symptom_model.py
+```
+It updates the CSV files in docs/evaluation. See [docs/evaluation/README.md](docs/evaluation/README.md) for the results and what they mean.
