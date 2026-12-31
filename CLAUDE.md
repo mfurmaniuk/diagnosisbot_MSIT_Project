@@ -47,6 +47,7 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 **Data layer (`data_layer.py`)** loads descriptions and treatments from MySQL, falling back to CSV for both if MySQL is unreachable or a table is empty. `canonical_disease_name()` unifies the different spellings used by Training.csv, the CSVs and MySQL; add new variants to `_NAME_VARIANTS`, and everyday names ("piles", "UTI") to `COMMON_NAMES`. `prognosis_labels` stays raw because its order must match the trained model. Conflicting treatment rows for one disease are ignored with a warning.
 
 **Special chat commands** (entered at the `Patient:` prompt):
+- `/help` — list commands (from `COMMANDS` in `chatbot.py`; also shown at startup)
 - `/bye` — exit
 - `/retrain` — reload data and retrain model
 - `/add_disease|<name>|<description>` — insert into MySQL and reload
