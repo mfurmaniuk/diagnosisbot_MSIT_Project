@@ -125,6 +125,28 @@ def check_red_flags(text: str) -> Optional[RedFlag]:
     return None
 
 
+# Training.csv symptoms that match the emergency categories above. The phrase
+# rules see only what they were written for; this catches typos and paraphrases
+# that symptom extraction understands ("chest pian", "my chest hurts").
+EMERGENCY_SYMPTOMS = {
+    "chest_pain": "cardiac",
+    "breathlessness": "breathing",
+    "slurred_speech": "stroke",
+    "weakness_of_one_body_side": "stroke",
+    "stomach_bleeding": "bleeding",
+    "blood_in_sputum": "bleeding",
+    "coma": "consciousness",
+}
+
+
+def check_symptom_red_flags(symptoms) -> Optional[RedFlag]:
+    """Return a RedFlag if any extracted symptom is an emergency, else None."""
+    for symptom in symptoms:
+        if symptom in EMERGENCY_SYMPTOMS:
+            return RedFlag(category=EMERGENCY_SYMPTOMS[symptom], message=EMERGENCY_MESSAGE)
+    return None
+
+
 def with_disclaimer(response: str, tag: str) -> str:
     """Append the medical disclaimer to any health-related response."""
     if tag in TRIAGE_TAGS and DISCLAIMER not in response:

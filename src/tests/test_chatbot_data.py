@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import chatbot
+from data_layer import COMMON_NAMES, canonical_disease_name
 
 
 # --- Data loading -------------------------------------------------------------
@@ -59,79 +60,22 @@ def test_lookup_data_loaded(lookup_data):
 def test_every_predictable_disease_has_precautions(symptom_training, lookup_data):
     _, _, _, prognosis_labels = symptom_training
     _, symptom_data = lookup_data
-    precaution_names = {row[0].strip() for row in symptom_data}
-    assert {p.strip() for p in prognosis_labels} <= precaution_names
+    precaution_names = {row[0] for row in symptom_data}
+    assert {canonical_disease_name(p) for p in prognosis_labels} <= precaution_names
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Data mismatch: Training.csv spells 'Dimorphic hemmorhoids(piles)' but "
-    "symptom_Description.csv has 'Dimorphic hemorrhoids(piles)'. "
-    "Remove this marker once the names are reconciled."))
 def test_every_predictable_disease_has_description(symptom_training, lookup_data):
     _, _, _, prognosis_labels = symptom_training
     disease_data, _ = lookup_data
-    description_names = {row[0].strip() for row in disease_data}
-    assert {p.strip() for p in prognosis_labels} <= description_names
+    description_names = {row[0] for row in disease_data}
+    assert {canonical_disease_name(p) for p in prognosis_labels} <= description_names
 
 
-# --- Intent preprocessing -----------------------------------------------------
-
-def test_preprocess_data_vocab_is_sorted_and_unique(vocab):
-    words, labels, docs_x, docs_y = vocab
-    assert words == sorted(set(words))
-    assert labels == sorted(set(labels))
-    assert len(docs_x) == len(docs_y)
-
-
-def test_training_data_shapes(vocab):
-    words, labels, docs_x, docs_y = vocab
-    training, output = chatbot.create_training_data(words, labels, docs_x, docs_y)
-    assert training.shape == (len(docs_x), len(words))
-    assert output.shape == (len(docs_x), len(labels))
-    assert np.all(output.sum(axis=1) == 1)
-
-
-def test_bag_of_words_marks_known_words(vocab):
-    words, *_ = vocab
-    bag = chatbot.bag_of_words("Hello there", words)
-    assert bag.shape == (1, len(words))
-    assert bag[0, words.index(chatbot.stemmer.stem("hello"))] == 1
-
-
-def test_bag_of_words_ignores_unknown_words(vocab):
-    words, *_ = vocab
-    assert chatbot.bag_of_words("zzzqqq xyzzy", words).sum() == 0
-
-
-# --- Symptom extraction -------------------------------------------------------
+# --- Symptom vector ----------------------------------------------------------
 
 @pytest.fixture
 def symptom_cols(symptom_training):
     return symptom_training[2]
-
-
-def test_extract_symptoms_finds_listed_symptoms(symptom_cols):
-    found = chatbot.extract_symptoms("I have itching, skin rash, and high fever", symptom_cols)
-    assert set(found) == {"itching", "skin_rash", "high_fever"}
-
-
-def test_extract_symptoms_prefers_longest_phrase(symptom_cols):
-    # "high fever" must not also produce a separate partial match.
-    found = chatbot.extract_symptoms("high fever", symptom_cols)
-    assert found == ["high_fever"]
-
-
-def test_extract_symptoms_is_case_insensitive(symptom_cols):
-    assert "headache" in chatbot.extract_symptoms("HEADACHE", symptom_cols)
-
-
-def test_extract_symptoms_returns_empty_for_no_match(symptom_cols):
-    assert chatbot.extract_symptoms("I feel great today", symptom_cols) == []
-
-
-def test_extract_symptoms_known_limitation_paraphrase(symptom_cols):
-    # Documents the current exact-substring limitation (Phase 1 will improve this).
-    assert "headache" not in chatbot.extract_symptoms("my head is killing me", symptom_cols)
 
 
 def test_build_symptom_vector(symptom_cols):
@@ -153,6 +97,28 @@ def test_build_symptom_vector(symptom_cols):
 ])
 def test_extract_entity_from_input(text, expected):
     assert chatbot.extract_entity_from_input(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("What should I do for Dengue", "Dengue"),
+    ("how to manage gerd?", "GERD"),
+    ("tell me about hepatitis b please", "Hepatitis B"),
+    ("what is hypothyroidism", "Hypothyroidism"),
+    ("how do I treat hyperthyroidism", "Hyperthyroidism"),
+    ("tell me about piles", "Dimorphic hemorrhoids (piles)"),
+    ("what is an overactive thyroid", "Hyperthyroidism"),
+    # Near-misses must not resolve to a similar-looking disease.
+    ("how do I treat hypotension", None),
+    ("what is hyperthyroidsm", None),
+])
+def test_find_disease_name(lookup_data, text, expected):
+    disease_data, _ = lookup_data
+    assert chatbot.find_disease_name(text, [row[0] for row in disease_data]) == expected
+
+
+def test_common_names_point_to_real_diseases(lookup_data):
+    names = {row[0].lower() for rows in lookup_data for row in rows}
+    assert {name.lower() for name in COMMON_NAMES.values()} <= names
 
 
 def test_check_disease_info_found(lookup_data):
@@ -185,9 +151,3 @@ def test_update_history_caps_at_ten():
     assert len(history) == 10
     assert history[0]["user"] == "u5"
     assert history[-1]["user"] == "u14"
-
-
-def test_contextual_input_includes_history():
-    history = [{"user": "hi", "bot": "hello"}]
-    assert chatbot.get_contextual_input(history, "I have a fever") == \
-        "User: hi Bot: hello User: I have a fever"

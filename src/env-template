@@ -3,3 +3,5 @@ MYSQL_PASSWORD=""
 MYSQL_DBTEST=""
 MYSQL_DB=""
 MYSQL_SERVER=""
+# mysql (default, falls back to CSV) or csv
+TRIAGEBOT_DATA_SOURCE="mysql"

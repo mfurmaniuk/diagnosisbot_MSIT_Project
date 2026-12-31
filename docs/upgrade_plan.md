@@ -1,6 +1,6 @@
 # TriageBot Upgrade Plan: From Bag-of-Words Chatbot to Hybrid AI Triage Assistant
 
-**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14)
+**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14); Phase 1 implemented (2026-12-30)
 **Date:** 2026-09-04
 **Deciders:** Michael (project owner)
 
@@ -144,7 +144,7 @@ Durations assume a part-time/evenings-and-weekends pace — treat them as relati
 
 **Phase 0 — Safety foundation (~1 week). ✅ Done (PR #14).** Add the red-flag short-circuit and persistent disclaimer before touching any modeling. Convert `TestChatBot.py` from scratch code into a real `pytest` suite covering the existing symptom→disease pipeline, so later changes have a regression check. *Skill focus: testing discipline, safety-first design.*
 
-**Phase 1 — Modernize the local pipeline (~2–3 weeks).** Swap bag-of-words intent classification for sentence-embedding similarity. Improve symptom extraction beyond exact substring matching (fuzzy matching / a synonyms table). Flip the default data path to MySQL, keep CSV as fallback. Finish or deliberately retire `merged_model()` and `create_db_model()` rather than leaving them half-done. *Skill focus: modern NLP techniques, data-layer architecture.*
+**Phase 1 — Modernize the local pipeline (~2–3 weeks). ✅ Done.** Swap bag-of-words intent classification for sentence-embedding similarity. Improve symptom extraction beyond exact substring matching (fuzzy matching / a synonyms table). Flip the default data path to MySQL, keep CSV as fallback. Finish or deliberately retire `merged_model()` and `create_db_model()` rather than leaving them half-done (both retired; the code was already gone). *Skill focus: modern NLP techniques, data-layer architecture.*
 
 **Phase 2 — Real ML evaluation + optional local fine-tuning (~2–4 weeks).** Add proper train/val/test splitting and metrics (accuracy, per-class F1, confusion matrix) for the symptom→disease model. Train a second model type (gradient-boosted trees) on the same data as a comparison exercise. Optional stretch: LoRA fine-tune a small local open-weight model on your dialogue data as a dedicated local-LLM learning milestone. *Skill focus: ML evaluation methodology, model comparison, fine-tuning.*
 
@@ -163,7 +163,7 @@ Durations assume a part-time/evenings-and-weekends pace — treat them as relati
 ## 10. Open Items to Confirm
 
 1. Your web host's exact Python deployment mechanism and whether it allows outbound calls to the Claude API — needed before Phase 4, not before.
-2. Whether you want to keep the MongoDB data path as a future exercise or retire it now (Phase 1).
+2. Whether you want to keep the MongoDB data path as a future exercise or retire it now (Phase 1). *The `mongodb/` folder is no longer in the repo; it remains in git history.*
 3. Actual hardware available for the optional local fine-tuning stretch goal in Phase 2 (RAM/VRAM), which decides between Llama 3.3 8B and Phi-4-mini 3.8B.
 
 ## Sources

@@ -200,7 +200,7 @@ insert into treatment (`Immediate`,`SecondStep`, `ThirdStep`, `LongTerm`, `Disea
 insert into treatment (`Immediate`,`SecondStep`, `ThirdStep`, `LongTerm`, `DiseaseName`) 
 	values ('Apply calamine', 'Cover area with bandage', 'Avoid scratching', 'Use ice to compress itching', 'Allergy');
 insert into treatment (`Immediate`,`SecondStep`, `ThirdStep`, `LongTerm`, `DiseaseName`) 
-	values ('Reduce stress', 'Exercise', 'Eat healthy', 'Get proper sleep', 'Hyperthyroidism');
+	values ('Reduce stress', 'Exercise', 'Eat healthy', 'Get proper sleep', 'Hypothyroidism');
 insert into treatment (`Immediate`,`SecondStep`, `ThirdStep`, `LongTerm`, `DiseaseName`) 
 	values ('Wash hands with warm soapy water', 'Stop bleeding using pressure', 'Consult Physician', 'Salt baths', 'Psoriasis');
 insert into treatment (`Immediate`,`SecondStep`, `ThirdStep`, `LongTerm`, `DiseaseName`) 

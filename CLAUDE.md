@@ -10,46 +10,41 @@ Code lives in `src/`; data paths are resolved relative to `src/chatbot.py`, so i
 .venv/Scripts/python.exe src/chatbot.py
 ```
 
-To force model retraining, delete `src/model.h5` / `src/symptom_model.h5` before running. The chatbot also accepts `/retrain` as a runtime command.
+To force symptom-model retraining, delete `src/symptom_model.h5` before running, or use the `/retrain` runtime command. Intent routing needs no training: edits to `intents.json` take effect on restart.
 
 ## Running Tests
 
 ```bash
 .venv/Scripts/python.exe -m pytest            # full suite (config in pytest.ini)
-.venv/Scripts/python.exe -m pytest -m "not slow"   # skip tests that load the trained .h5 models
+.venv/Scripts/python.exe -m pytest -m "not slow"   # skip tests that load the symptom or embedding model
 ```
 
-Tests live in `src/tests/`. `conftest.py` provides stub models so `get_response()` can be tested deterministically, and redirects `exceptions.txt` writes to a temp dir.
+Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `get_response()` can be tested deterministically, forces CSV data (tests never need MySQL), and redirects `exceptions.txt` writes to a temp dir.
 
 ## Safety Layer (`src/safety.py`)
 
 - `check_red_flags(text)` runs on raw input **before** any model in `get_response()`. A match returns an emergency (911) or crisis (988) message and bypasses the ML pipeline; it is not logged or added to history. It intentionally over-triggers (no negation handling).
+- `check_symptom_red_flags(symptoms)` runs right after symptom extraction and catches emergencies the phrase rules miss ("chest pian", "my chest hurts"). Same handling: no logging, no history.
 - `with_disclaimer(response, tag)` appends the "not a medical diagnosis" disclaimer to every response whose tag is in `TRIAGE_TAGS`.
 
 ## Dependencies
 
-Install into the venv:
-
 ```bash
-pip install tensorflow==2.17.0 keras==3.4.1 mysql-connector-python==9.0.0 nltk==3.8.1 numpy==1.26.4 pandas==2.2.2
+.venv/Scripts/python.exe -m pip install -r requirements.txt
 ```
 
-Download the required NLTK data once:
-
-```bash
-python -c "import nltk; nltk.download('punkt')"
-```
+`transformers` is pinned below 5 so that `huggingface_hub` does not force an `httpx` upgrade. The embedding model (`all-MiniLM-L6-v2`, about 90 MB) downloads on first run and then loads from the local Hugging Face cache.
 
 ## Architecture
 
-The chatbot combines two data sources into one classification pipeline:
+`get_response()` in `chatbot.py` handles each message in this order:
 
-1. **`intents.json`** — hand-authored conversation patterns and responses (greetings, triage prompts, etc.). Preprocessed with Lancaster stemming + bag-of-words into a dense feature vector.
-2. **MySQL / CSV fallback** — disease descriptions (`symptom_Description.csv`) and treatment precautions (`symptom_precaution.csv`) from Kaggle. The MySQL path is currently commented out; data loads from CSV files in `source_data/chatbot-symptom-description/`.
+1. **Red flags** (`safety.py`) on the raw text.
+2. **Symptom extraction** (`symptoms.py`): exact phrases, then the synonyms table `db/symptom_synonyms.json`, then conservative typo matching. Longest phrase wins. No negation handling ("no fever" counts as fever). Extracted emergency symptoms also stop here.
+3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `exceptions.txt`. If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used; history is recorded but not used for routing.
+4. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.h5`, trained on `Training.csv`); `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
 
-**Model (`model.h5`)** — a Keras Sequential network (Dense 128 → Dropout → Dense 64 → Dropout → Dense 32 → Softmax). Trained on `intents.json` patterns, saved to disk and reused on subsequent runs. Training runs 500 epochs.
-
-**Confidence threshold** — predictions below 0.9 are rejected; the raw input is logged to `exceptions.txt` for review.
+**Data layer (`data_layer.py`)** loads descriptions and treatments from MySQL, falling back to CSV for both if MySQL is unreachable or a table is empty. `canonical_disease_name()` unifies the different spellings used by Training.csv, the CSVs and MySQL; add new variants to `_NAME_VARIANTS`, and everyday names ("piles", "UTI") to `COMMON_NAMES`. `prognosis_labels` stays raw because its order must match the trained model. Conflicting treatment rows for one disease are ignored with a warning.
 
 **Special chat commands** (entered at the `Patient:` prompt):
 - `/bye` — exit
@@ -59,19 +54,15 @@ The chatbot combines two data sources into one classification pipeline:
 
 ## Data Setup
 
-**CSV mode (current default):** No setup needed beyond having `source_data/` present.
-
-**MySQL mode:** Run the scripts in order from `sql_scripts/`:
+**MySQL (default):** copy `src/env-template` to `src/.env` and fill in the credentials, then run in order from `sql_scripts/`:
 1. `01_create_tables_chatbot.sql`
 2. `02_all_table_insert.sql`
 
-Then uncomment the MySQL blocks in `get_disease_data()` and `get_symptom_data()` and comment out the CSV fallback. Connection targets `localhost`, database `diagnosebot`.
+Databases loaded before Phase 1 also need `03_fix_treatment_names.sql`: Hypothyroidism's treatment was stored under Hyperthyroidism.
 
-A MongoDB version of all data exists in `mongodb/` but is not wired into the chatbot.
+**CSV:** set `TRIAGEBOT_DATA_SOURCE=csv` (in `src/.env` or the environment) to skip MySQL. `/add_disease` and `/remove_disease` always write to MySQL, so their changes do not show in this mode.
 
-## Known Issues / In-Progress Work
+## Known Issues
 
-- Contextual intent prediction prepends the whole conversation history to the bag-of-words input, so earlier turns can override the current one (e.g. "What is Malaria?" after a symptom check is classified as `symptom_check`). Planned fix: Phase 1 embedding-based routing.
-- `Training.csv` spells `Dimorphic hemmorhoids(piles)` while `symptom_Description.csv` has `Dimorphic hemorrhoids(piles)`; tracked by a strict-xfail test.
-- `merged_model()` in `chatbot.py` exists but is commented out; it was intended to combine the intents model with the disease DB model.
-- `create_db_model()` uses hardcoded placeholder labels and is not integrated into the main pipeline.
+- The symptom model is trained and checked on near-duplicate data, so its accuracy is not a real estimate. Planned: Phase 2 evaluation.
+- Symptom extraction ignores negation.

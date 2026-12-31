@@ -5,25 +5,20 @@
 #------------------------#
 
 import json
+import os
+import random
 from dataclasses import dataclass
 from typing import Any
-import nltk
-from nltk.stem.lancaster import LancasterStemmer
+
 import numpy as np
-import os
-from dotenv import load_dotenv
 import pandas as pd
-import random
-import tensorflow as tf
 from tensorflow import keras
-import mysql.connector
-from mysql.connector import Error
-from safety import DISCLAIMER, check_red_flags, with_disclaimer
 
-os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
-
-stemmer = LancasterStemmer()
-load_dotenv()
+from data_layer import (COMMON_NAMES, add_disease, canonical_disease_name, load_lookup_data,
+                        remove_disease)
+from intent_router import IntentRouter, load_encoder
+from safety import DISCLAIMER, check_red_flags, check_symptom_red_flags, with_disclaimer
+from symptoms import extract_symptoms, load_synonyms, tokenize
 
 conversation_history = []
 
@@ -32,50 +27,30 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INTENTS_PATH = os.path.join(BASE_DIR, "db", "intents.json")
 EXCEPTIONS_PATH = os.path.join(BASE_DIR, "db", "exceptions.txt")
 TRAINING_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-checker", "Training.csv")
-DESCRIPTION_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-description", "symptom_Description.csv")
-PRECAUTION_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-description", "symptom_precaution.csv")
-MODEL_PATH = os.path.join(BASE_DIR, "model.h5")
 SYMPTOM_MODEL_PATH = os.path.join(BASE_DIR, "symptom_model.h5")
-INTENT_CONFIDENCE_THRESHOLD = 0.75
+# Cosine similarity to the closest example pattern; not a probability.
+INTENT_SIMILARITY_THRESHOLD = 0.45
 NOT_UNDERSTOOD_MESSAGE = "Sorry, I didn't understand you!"
 
 
 @dataclass
 class BotContext:
     """Everything the bot needs to answer a message: models, vocab, and lookup data."""
-    model: Any
-    words: list
-    labels: list
+    router: Any
     data: dict
     disease_data: list
     symptom_data: list
     symptom_model: Any
     symptom_cols: list
     prognosis_labels: list
+    synonyms: dict
 
 def load_data():
-    """Loads data from intents.json and CSV files for disease and symptom lookups."""
+    """Load intents.json plus the disease and treatment lookups."""
     with open(INTENTS_PATH) as file:
         data = json.load(file)
-    disease_data = get_disease_data()
-    symptom_data = get_symptom_data()
+    disease_data, symptom_data = load_lookup_data()
     return data, disease_data, symptom_data
-
-def preprocess_data(data):
-    """Tokenize the intents.json data for the intent model."""
-    words, labels, docs_x, docs_y = [], [], [], []
-    for intent in data["intents"]:
-        for pattern in intent["patterns"]:
-            wrds = nltk.word_tokenize(pattern)
-            words.extend(wrds)
-            docs_x.append(wrds)
-            docs_y.append(intent["tag"])
-        if intent["tag"] not in labels:
-            labels.append(intent["tag"])
-    words = [stemmer.stem(w.lower()) for w in words if w != ("?" or "!")]
-    words = sorted(list(set(words)))
-    labels = sorted(labels)
-    return words, labels, docs_x, docs_y
 
 def load_symptom_training_data():
     """Load binary symptom features and disease labels from Training.csv."""
@@ -111,21 +86,6 @@ def load_or_train_symptom_model(X, y, output_shape):
         model.save(SYMPTOM_MODEL_PATH)
         return model
 
-def extract_symptoms(user_input, symptom_cols):
-    """Match words in user text against known symptom column names."""
-    col_lookup = {c.replace('_', ' ').strip().lower(): c for c in symptom_cols}
-    text = user_input.lower()
-    for filler in ("i have", "i am", "i'm", "i feel", "feeling", "experiencing",
-                   "suffering from", "my symptoms are", "symptoms include"):
-        text = text.replace(filler, ' ')
-    found = []
-    # Longer phrases first to avoid partial overlaps
-    for display, col in sorted(col_lookup.items(), key=lambda x: -len(x[0])):
-        if display in text:
-            found.append(col)
-            text = text.replace(display, ' ')
-    return found
-
 def build_symptom_vector(symptoms_found, symptom_cols):
     """Convert matched symptom column names into a binary feature vector."""
     vec = np.zeros((1, len(symptom_cols)), dtype=np.float32)
@@ -140,59 +100,24 @@ def predict_disease_from_symptoms(symptom_model, symptom_vector, prognosis_label
     idx = int(np.argmax(results))
     return prognosis_labels[idx], float(results[idx])
 
-def create_training_data(words, labels, docs_x, docs_y):
-    """Create bag-of-words training matrix for the intent model."""
-    training = []
-    output = []
-    out_empty = [0 for _ in range(len(labels))]
-    for doc in docs_x:
-        bag = [0] * len(words)
-        wrds = [stemmer.stem(w.lower()) for w in doc]
-        for i, w in enumerate(words):
-            if w in wrds:
-                bag[i] = 1
-        output_row = out_empty[:]
-        output_row[labels.index(docs_y[docs_x.index(doc)])] = 1
-        training.append(bag)
-        output.append(output_row)
-    return np.array(training), np.array(output)
+def find_disease_name(inp, names):
+    """Return the longest known disease name mentioned in the message, or None.
 
-def create_model(input_shape, output_shape):
-    """Create the intent classifier model."""
-    model = keras.Sequential()
-    model.add(keras.layers.InputLayer(shape=(input_shape,)))
-    model.add(keras.layers.Dense(128, activation='relu'))
-    model.add(keras.layers.Dropout(0.5))
-    model.add(keras.layers.Dense(64, activation='relu'))
-    model.add(keras.layers.Dropout(0.5))
-    model.add(keras.layers.Dense(32, activation='relu'))
-    model.add(keras.layers.Dense(output_shape, activation="softmax"))
-    model.compile(optimizer="adam", loss="categorical_crossentropy", metrics=["accuracy"])
-    return model
-
-def train_model(model, training, output):
-    """Train and save the intent model."""
-    model.fit(training, output, epochs=500, batch_size=256, validation_split=0.1)
-    model.save(MODEL_PATH)
-
-def load_or_train_model(training, output):
-    """Load model.h5 if it exists, otherwise train and save it."""
-    try:
-        return keras.models.load_model(MODEL_PATH)
-    except Exception:
-        model = create_model(len(training[0]), len(output[0]))
-        train_model(model, training, output)
-        return model
-
-def bag_of_words(s, words):
-    """Convert input string to a bag-of-words feature vector."""
-    bag = [0] * len(words)
-    s_words = nltk.word_tokenize(s)
-    s_words = [stemmer.stem(word.lower()) for word in s_words]
-    for se in s_words:
-        if se in words:
-            bag[words.index(se)] = 1
-    return np.array([bag])
+    Exact words only: many disease names differ by a letter or two
+    (hypo-/hyperthyroidism), so a typo match could return the wrong advice.
+    """
+    words = tokenize(inp)
+    # Sources differ in capitalization, so aliases are resolved case-insensitively.
+    known = {name.lower(): name for name in names}
+    candidates = {name: name for name in names}
+    candidates.update({alias: known[name.lower()] for alias, name in COMMON_NAMES.items()
+                       if name.lower() in known})
+    for name in sorted(candidates, key=len, reverse=True):
+        target = tokenize(name)
+        if any(words[i:i + len(target)] == target
+               for i in range(len(words) - len(target) + 1)):
+            return candidates[name]
+    return None
 
 def extract_entity_from_input(inp):
     """Extract a disease or symptom name from user input by scanning for trigger words."""
@@ -224,127 +149,63 @@ def update_history(conversation_history, user_input, bot_response):
     if len(conversation_history) > 10:
         conversation_history.pop(0)
 
-def get_contextual_input(conversation_history, user_input):
-    """Prepend conversation history to the current input for context-aware prediction."""
-    history_context = " ".join([f"User: {entry['user']} Bot: {entry['bot']}" for entry in conversation_history])
-    return f"{history_context} User: {user_input}"
-
 def log_exception(user_input, predicted_tag):
     """Append unrecognised inputs to exceptions.txt for review."""
     with open(EXCEPTIONS_PATH, 'a') as f:
         f.write(f'{user_input}  (Predicted category: {predicted_tag})\n')
 
-def mysql_db_connection():
-    """Connect to the MySQL database using credentials from environment variables."""
-    try:
-        connection = mysql.connector.connect(
-            host=os.getenv('MYSQL_SERVER'),
-            database=os.getenv('MYSQL_DB'),
-            user=os.getenv('MYSQL_USERNAME'),
-            password=os.getenv('MYSQL_PASSWORD'),
-        )
-        if connection.is_connected():
-            cursor = connection.cursor(buffered=True)
-            return connection, cursor
-    except Error as e:
-        print("Error while connecting to MySQL", e)
-    return None, None
-
-def close_db_connection(connection, cursor):
-    """Close the MySQL connection and cursor."""
-    try:
-        if cursor:
-            cursor.close()
-        if connection and connection.is_connected():
-            connection.close()
-    except Error as e:
-        print("Error while closing MySQL connection", e)
-
-def get_disease_data():
-    """Get disease descriptions (CSV mode; MySQL block left for reference)."""
-    df = pd.read_csv(DESCRIPTION_CSV)
-    return list(df[['DiseaseName', 'DiseaseDescription']].itertuples(index=False, name=None))
-
-def get_symptom_data():
-    """Get treatment precaution data (CSV mode; MySQL block left for reference)."""
-    df = pd.read_csv(PRECAUTION_CSV)
-    return list(df[['treatment', 'immediate', 'secondstep', 'thirdstep', 'longterm']].itertuples(index=False, name=None))
-
-def add_disease(disease, description):
-    """Add a new disease to the MySQL database."""
-    connection, cursor = mysql_db_connection()
-    if connection is None:
-        print("Add disease error: no database connection")
-        return
-    try:
-        if connection.is_connected():
-            print("Adding new disease: ", disease)
-            cursor.execute(
-                "insert into disease(DiseaseName, Description) values(%s, %s)",
-                (disease, description),
-            )
-            connection.commit()
-            print(f"Added new disease: {disease}")
-    except Error as e:
-        print("Add disease error: ", e)
-    close_db_connection(connection, cursor)
-
-def remove_disease(disease):
-    """Remove a disease from the MySQL database."""
-    connection, cursor = mysql_db_connection()
-    if connection is None:
-        print("Remove disease error: no database connection")
-        return
-    try:
-        if connection.is_connected():
-            print("Removing disease: ", disease)
-            cursor.execute("delete from disease where DiseaseName = %s", (disease,))
-            connection.commit()
-            print(f"Removed disease: {disease}")
-    except Error as e:
-        print("Remove disease error: ", e)
-    close_db_connection(connection, cursor)
+def build_router(data, disease_data, encoder):
+    """Create the intent router for the current intents and disease names."""
+    return IntentRouter(data, encoder, [row[0] for row in disease_data] + list(COMMON_NAMES))
 
 def build_context():
-    """Load all data and models (training any that are missing) into a BotContext."""
+    """Load all data and models (training the symptom model if missing)."""
     data, disease_data, symptom_data = load_data()
-    words, labels, docs_x, docs_y = preprocess_data(data)
-    training, output = create_training_data(words, labels, docs_x, docs_y)
-    model = load_or_train_model(training, output)
     X_sym, y_sym, symptom_cols, prognosis_labels = load_symptom_training_data()
     symptom_model = load_or_train_symptom_model(X_sym, y_sym, len(prognosis_labels))
-    return BotContext(model, words, labels, data, disease_data, symptom_data,
-                      symptom_model, symptom_cols, prognosis_labels)
+    return BotContext(build_router(data, disease_data, load_encoder()), data,
+                      disease_data, symptom_data,
+                      symptom_model, symptom_cols, prognosis_labels, load_synonyms())
 
 def reload_lookup_data(ctx):
     """Refresh intents and disease/precaution lookups without retraining."""
     ctx.data, ctx.disease_data, ctx.symptom_data = load_data()
+    ctx.router = build_router(ctx.data, ctx.disease_data, ctx.router.encoder)
+
+def route(inp, symptoms_found, router):
+    """Pick the intent for a message; returns (tag, understood)."""
+    tag, similarity = router.predict(inp)
+    understood = similarity > INTENT_SIMILARITY_THRESHOLD
+    if symptoms_found and not (understood and tag in ("disease_info", "symptom_info")):
+        # Naming a symptom is a request to check it, however it was phrased.
+        return "symptom_check", True
+    return tag, understood
 
 def get_response(inp, ctx, history):
     """Produce the bot's reply to one user message.
 
-    The red-flag safety check runs first, on the raw input, and bypasses the
-    models entirely when it matches. Health-related replies always carry the
-    disclaimer.
+    The red-flag safety checks run first and bypass the models entirely when
+    they match. Only the current message is used for routing; history is kept
+    for the conversational layer planned in Phase 3. Health-related replies
+    always carry the disclaimer.
     """
+    # Emergency text is not logged and not added to history: it should not be
+    # persisted.
     red_flag = check_red_flags(inp)
     if red_flag:
-        # Not logged and not added to history: emergency text should not be
-        # persisted, and it should not steer later intent predictions.
+        return red_flag.message
+    symptoms_found = extract_symptoms(inp, ctx.symptom_cols, ctx.synonyms)
+    red_flag = check_symptom_red_flags(symptoms_found)
+    if red_flag:
         return red_flag.message
 
-    contextual_input = get_contextual_input(history, inp)
-    results = ctx.model.predict(bag_of_words(contextual_input, ctx.words), verbose=0)[0]
-    results_index = int(np.argmax(results))
-    tag = ctx.labels[results_index]
-
-    if results[results_index] <= INTENT_CONFIDENCE_THRESHOLD:
+    tag, understood = route(inp, symptoms_found, ctx.router)
+    if not understood:
         log_exception(inp, tag)
         return NOT_UNDERSTOOD_MESSAGE
 
     response = ""
     if tag == "symptom_check":
-        symptoms_found = extract_symptoms(inp, ctx.symptom_cols)
         if not symptoms_found:
             response = ("I couldn't identify any symptoms in what you described. "
                         "Try listing them, e.g. 'I have itching, skin rash, and high fever'.")
@@ -354,12 +215,14 @@ def get_response(inp, ctx, history):
                 ctx.symptom_model, vec, ctx.prognosis_labels)
             readable = ', '.join(s.replace('_', ' ') for s in symptoms_found)
             response = (f"Based on your symptoms ({readable}), "
-                        f"the closest match is: {disease} "
+                        f"the closest match is: {canonical_disease_name(disease)} "
                         f"(confidence: {confidence:.0%}).")
     elif tag == "disease_info":
-        response = check_disease_info(ctx.disease_data, extract_entity_from_input(inp))
+        name = find_disease_name(inp, [row[0] for row in ctx.disease_data])
+        response = check_disease_info(ctx.disease_data, name or extract_entity_from_input(inp))
     elif tag == "symptom_info":
-        response = check_symptom_info(ctx.symptom_data, extract_entity_from_input(inp))
+        name = find_disease_name(inp, [row[0] for row in ctx.symptom_data])
+        response = check_symptom_info(ctx.symptom_data, name or extract_entity_from_input(inp))
     else:
         for tg in ctx.data["intents"]:
             if tg["tag"] == tag:
@@ -384,9 +247,8 @@ def chat(ctx):
             break
 
         elif inp.lower() == "/retrain":
-            for f in (MODEL_PATH, SYMPTOM_MODEL_PATH):
-                if os.path.exists(f):
-                    os.remove(f)
+            if os.path.exists(SYMPTOM_MODEL_PATH):
+                os.remove(SYMPTOM_MODEL_PATH)
             new_ctx = build_context()
             ctx.__dict__.update(new_ctx.__dict__)
             continue
