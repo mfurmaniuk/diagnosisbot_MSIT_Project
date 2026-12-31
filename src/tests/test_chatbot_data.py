@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import chatbot
+from symptom_model import TRAINING_CSV, build_symptom_vector
 from data_layer import COMMON_NAMES, canonical_disease_name
 
 
@@ -29,8 +30,9 @@ def test_pipeline_tags_exist_in_intents(intents_data):
 
 def test_symptom_training_data_shapes(symptom_training):
     X, y, symptom_cols, prognosis_labels = symptom_training
-    assert X.shape == (4920, 132)
-    assert y.shape == (4920, 41)
+    assert X.shape == (304, 132), "duplicate rows must be dropped"
+    assert y.shape == (304,)
+    assert len(np.unique(X, axis=0)) == len(X)
     assert len(symptom_cols) == 132
     assert len(prognosis_labels) == 41
     assert "prognosis" not in symptom_cols
@@ -39,12 +41,12 @@ def test_symptom_training_data_shapes(symptom_training):
 def test_symptom_features_are_binary(symptom_training):
     X, y, _, _ = symptom_training
     assert set(np.unique(X)) <= {0.0, 1.0}
-    assert np.all(y.sum(axis=1) == 1), "each row should be one-hot encoded"
+    assert set(y) == set(range(41))
 
 
 def test_testing_csv_matches_training_columns(symptom_training):
     _, _, symptom_cols, prognosis_labels = symptom_training
-    test_df = pd.read_csv(chatbot.TRAINING_CSV.replace("Training.csv", "Testing.csv"))
+    test_df = pd.read_csv(TRAINING_CSV.replace("Training.csv", "Testing.csv"))
     assert [c for c in test_df.columns if c != "prognosis"] == symptom_cols
     assert set(test_df["prognosis"]) <= set(prognosis_labels)
 
@@ -79,7 +81,7 @@ def symptom_cols(symptom_training):
 
 
 def test_build_symptom_vector(symptom_cols):
-    vec = chatbot.build_symptom_vector(["itching", "headache", "not_a_symptom"], symptom_cols)
+    vec = build_symptom_vector(["itching", "headache", "not_a_symptom"], symptom_cols)
     assert vec.shape == (1, len(symptom_cols))
     assert vec.sum() == 2
     assert vec[0, symptom_cols.index("itching")] == 1

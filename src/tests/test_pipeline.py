@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 import chatbot
+from symptom_model import TRAINING_CSV, build_symptom_vector, rank_diseases
 from data_layer import COMMON_NAMES, canonical_disease_name
 from safety import CRISIS_MESSAGE, DISCLAIMER, EMERGENCY_MESSAGE
 from conftest import ExplodingModel
@@ -61,6 +62,16 @@ def test_symptom_check_includes_prediction_and_disclaimer(make_context):
     response = chatbot.get_response("I have itching and skin rash", ctx, [])
     assert "itching" in response and "skin rash" in response
     assert canonical_disease_name(ctx.prognosis_labels[0]) in response
+    assert response.endswith(DISCLAIMER)
+
+
+def test_ambiguous_symptoms_list_several_conditions(make_context):
+    ctx = make_context(tag="symptom_check", disease_probs={0: 0.3, 1: 0.25, 2: 0.2, 3: 0.1})
+    response = chatbot.get_response("I have a headache", ctx, [])
+    assert "closest match is" not in response
+    for label in ctx.prognosis_labels[:3]:
+        assert canonical_disease_name(label) in response
+    assert canonical_disease_name(ctx.prognosis_labels[3]) not in response
     assert response.endswith(DISCLAIMER)
 
 
@@ -126,14 +137,26 @@ def test_symptom_model_matches_dataset(symptom_model, symptom_training):
 
 @pytest.mark.slow
 def test_symptom_model_accuracy_on_testing_csv(symptom_model, symptom_training):
-    """Baseline regression check on the held-out Testing.csv (41 rows, one per disease)."""
+    """Sanity check only: every Testing.csv row is also in Training.csv.
+
+    For real held-out numbers run src/evaluate_symptom_model.py.
+    """
     _, _, symptom_cols, prognosis_labels = symptom_training
-    test_df = pd.read_csv(chatbot.TRAINING_CSV.replace("Training.csv", "Testing.csv"))
+    test_df = pd.read_csv(TRAINING_CSV.replace("Training.csv", "Testing.csv"))
     X = test_df[symptom_cols].values.astype(np.float32)
     preds = symptom_model.predict(X, verbose=0).argmax(axis=1)
     predicted = [prognosis_labels[i] for i in preds]
     accuracy = np.mean([p == t for p, t in zip(predicted, test_df["prognosis"])])
     assert accuracy >= 0.95, f"symptom model accuracy dropped to {accuracy:.2%}"
+
+
+@pytest.mark.slow
+def test_symptom_model_is_not_overconfident(symptom_model, symptom_training):
+    """Regression: headache and vomiting fit six diseases but gave one at 99%."""
+    _, _, symptom_cols, prognosis_labels = symptom_training
+    vec = build_symptom_vector(["headache", "vomiting"], symptom_cols)
+    ranked = rank_diseases(symptom_model, vec, prognosis_labels)
+    assert ranked[0][1] < chatbot.CLEAR_MATCH_CONFIDENCE
 
 
 # --- Embedding router (real model) --------------------------------------------

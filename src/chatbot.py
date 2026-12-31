@@ -10,14 +10,12 @@ import random
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
-import pandas as pd
-from tensorflow import keras
-
 from data_layer import (COMMON_NAMES, add_disease, canonical_disease_name, load_lookup_data,
                         remove_disease)
 from intent_router import IntentRouter, load_encoder
 from safety import DISCLAIMER, check_red_flags, check_symptom_red_flags, with_disclaimer
+from symptom_model import (SYMPTOM_MODEL_PATH, build_symptom_vector,
+                           load_or_train_symptom_model, load_symptom_training_data, rank_diseases)
 from symptoms import extract_symptoms, load_synonyms, tokenize
 
 conversation_history = []
@@ -26,10 +24,12 @@ conversation_history = []
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INTENTS_PATH = os.path.join(BASE_DIR, "db", "intents.json")
 EXCEPTIONS_PATH = os.path.join(BASE_DIR, "db", "exceptions.txt")
-TRAINING_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-checker", "Training.csv")
-SYMPTOM_MODEL_PATH = os.path.join(BASE_DIR, "symptom_model.h5")
 # Cosine similarity to the closest example pattern; not a probability.
 INTENT_SIMILARITY_THRESHOLD = 0.45
+# Below this the bot lists several conditions instead of naming one. The model's
+# confidence is close to its accuracy on held-out data (docs/evaluation/), so a
+# named disease should be right at least about 8 times in 10 on that data.
+CLEAR_MATCH_CONFIDENCE = 0.8
 NOT_UNDERSTOOD_MESSAGE = "Sorry, I didn't understand you!"
 
 
@@ -52,53 +52,17 @@ def load_data():
     disease_data, symptom_data = load_lookup_data()
     return data, disease_data, symptom_data
 
-def load_symptom_training_data():
-    """Load binary symptom features and disease labels from Training.csv."""
-    df = pd.read_csv(TRAINING_CSV)
-    symptom_cols = [c for c in df.columns if c != 'prognosis']
-    X = df[symptom_cols].values.astype(np.float32)
-    prognosis_labels = sorted(df['prognosis'].unique().tolist())
-    y_idx = np.array([prognosis_labels.index(p) for p in df['prognosis']])
-    y = np.zeros((len(y_idx), len(prognosis_labels)), dtype=np.float32)
-    y[np.arange(len(y_idx)), y_idx] = 1
-    return X, y, symptom_cols, prognosis_labels
-
-def create_symptom_model(input_shape, output_shape):
-    """Build a classifier: binary symptom vector → disease label."""
-    model = keras.Sequential([
-        keras.layers.InputLayer(shape=(input_shape,)),
-        keras.layers.Dense(128, activation='relu'),
-        keras.layers.Dropout(0.3),
-        keras.layers.Dense(64, activation='relu'),
-        keras.layers.Dropout(0.3),
-        keras.layers.Dense(output_shape, activation='softmax'),
-    ])
-    model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
-    return model
-
-def load_or_train_symptom_model(X, y, output_shape):
-    """Load symptom_model.h5 if it exists, otherwise train and save it."""
-    try:
-        return keras.models.load_model(SYMPTOM_MODEL_PATH)
-    except Exception:
-        model = create_symptom_model(X.shape[1], output_shape)
-        model.fit(X, y, epochs=100, batch_size=32, validation_split=0.1)
-        model.save(SYMPTOM_MODEL_PATH)
-        return model
-
-def build_symptom_vector(symptoms_found, symptom_cols):
-    """Convert matched symptom column names into a binary feature vector."""
-    vec = np.zeros((1, len(symptom_cols)), dtype=np.float32)
-    for sym in symptoms_found:
-        if sym in symptom_cols:
-            vec[0, symptom_cols.index(sym)] = 1
-    return vec
-
-def predict_disease_from_symptoms(symptom_model, symptom_vector, prognosis_labels):
-    """Return (disease_name, confidence) for the top prediction."""
-    results = symptom_model.predict(symptom_vector, verbose=0)[0]
-    idx = int(np.argmax(results))
-    return prognosis_labels[idx], float(results[idx])
+def describe_matches(symptoms_found, ranked):
+    """Word the symptom-check answer according to how sure the model is."""
+    readable = ', '.join(s.replace('_', ' ') for s in symptoms_found)
+    options = [f"{canonical_disease_name(disease)} ({confidence:.0%})"
+               for disease, confidence in ranked]
+    if ranked[0][1] >= CLEAR_MATCH_CONFIDENCE:
+        return (f"Based on your symptoms ({readable}), the closest match is: "
+                f"{canonical_disease_name(ranked[0][0])} (confidence: {ranked[0][1]:.0%}).")
+    return (f"Your symptoms ({readable}) fit several conditions, so I can't point to one. "
+            f"The closest are: {', '.join(options)}. "
+            "To narrow it down, send all your symptoms in one message, with any others you have.")
 
 def find_disease_name(inp, names):
     """Return the longest known disease name mentioned in the message, or None.
@@ -211,12 +175,8 @@ def get_response(inp, ctx, history):
                         "Try listing them, e.g. 'I have itching, skin rash, and high fever'.")
         else:
             vec = build_symptom_vector(symptoms_found, ctx.symptom_cols)
-            disease, confidence = predict_disease_from_symptoms(
-                ctx.symptom_model, vec, ctx.prognosis_labels)
-            readable = ', '.join(s.replace('_', ' ') for s in symptoms_found)
-            response = (f"Based on your symptoms ({readable}), "
-                        f"the closest match is: {canonical_disease_name(disease)} "
-                        f"(confidence: {confidence:.0%}).")
+            response = describe_matches(
+                symptoms_found, rank_diseases(ctx.symptom_model, vec, ctx.prognosis_labels))
     elif tag == "disease_info":
         name = find_disease_name(inp, [row[0] for row in ctx.disease_data])
         response = check_disease_info(ctx.disease_data, name or extract_entity_from_input(inp))
