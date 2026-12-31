@@ -14,8 +14,9 @@ from claude_assistant import PRIVACY_NOTICE, AssistantUnavailable, load_assistan
 from data_layer import (COMMON_NAMES, add_disease, canonical_disease_name, load_lookup_data,
                         load_severity, remove_disease)
 from intent_router import IntentRouter, load_encoder
+from misunderstood_log import log_misunderstood
 from safety import (CRISIS_MESSAGE, DENIAL_REMINDER, DISCLAIMER, EMERGENCY_MESSAGE, check_red_flags,
-                    check_symptom_red_flags, remove_denials, with_disclaimer)
+                    check_symptom_red_flags, remove_denials, urgency_advice, with_disclaimer)
 from symptom_model import (CLEAR_MATCH_CONFIDENCE, SYMPTOM_MODEL_PATH, build_symptom_vector,
                            load_or_train_symptom_model, load_symptom_training_data, rank_diseases)
 from symptoms import extract_symptoms, load_synonyms, tokenize
@@ -25,7 +26,6 @@ conversation_history = []
 # Configuration settings
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 INTENTS_PATH = os.path.join(BASE_DIR, "db", "intents.json")
-EXCEPTIONS_PATH = os.path.join(BASE_DIR, "db", "exceptions.txt")
 # Cosine similarity to the closest example pattern; not a probability.
 INTENT_SIMILARITY_THRESHOLD = 0.45
 # Small talk this close to an example is answered locally even when Claude is on:
@@ -48,7 +48,7 @@ class BotContext:
     synonyms: dict
     severity: dict = field(default_factory=dict)
     assistant: Any = None  # ClaudeAssistant, or None for local answers only
-    log_unrecognized: bool = True  # save messages it didn't understand to exceptions.txt
+    log_misunderstood: bool = True  # see misunderstood_log.py
 
 def load_data():
     """Load intents.json plus the disease and treatment lookups."""
@@ -117,11 +117,6 @@ def update_history(conversation_history, user_input, bot_response):
     conversation_history.append({'user': user_input, 'bot': bot_response})
     if len(conversation_history) > 10:
         conversation_history.pop(0)
-
-def log_exception(user_input, predicted_tag):
-    """Append unrecognised inputs to exceptions.txt for review."""
-    with open(EXCEPTIONS_PATH, 'a') as f:
-        f.write(f'{user_input}  (Predicted category: {predicted_tag})\n')
 
 def build_router(data, disease_data, encoder):
     """Create the intent router for the current intents and disease names."""
@@ -201,19 +196,22 @@ def answer(inp, symptoms_found, denied, ctx, history):
         # "No chest pain" is about symptoms, even though it names none to check.
         tag, understood = "symptom_check", True
     if not understood:
-        if ctx.log_unrecognized:
-            log_exception(inp, tag)
+        if ctx.log_misunderstood:
+            log_misunderstood(inp, "no intent", tag, similarity, ctx)
         return NOT_UNDERSTOOD_MESSAGE
 
     response = ""
     if tag == "symptom_check":
         if not symptoms_found:
+            if ctx.log_misunderstood and not denied:
+                log_misunderstood(inp, "no symptoms", tag, similarity, ctx)
             response = ("I couldn't identify any symptoms in what you described. "
                         "Try listing them, e.g. 'I have itching, skin rash, and high fever'.")
         else:
             vec = build_symptom_vector(symptoms_found, ctx.symptom_cols)
             response = describe_matches(
                 symptoms_found, rank_diseases(ctx.symptom_model, vec, ctx.prognosis_labels))
+            response = f"{response}\n{urgency_advice(symptoms_found, ctx.severity)}"
     elif tag == "disease_info":
         name = find_disease_name(inp, [row[0] for row in ctx.disease_data])
         response = check_disease_info(ctx.disease_data, name or extract_entity_from_input(inp))

@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from symptoms import tokenize
+
 DISCLAIMER = ("Note: TriageBot is not a medical diagnosis. "
               "For a real diagnosis, please see a licensed healthcare professional.")
 
@@ -200,6 +202,30 @@ def check_symptom_red_flags(symptoms) -> Optional[RedFlag]:
         if symptom in EMERGENCY_SYMPTOMS:
             return RedFlag(category=EMERGENCY_SYMPTOMS[symptom], message=EMERGENCY_MESSAGE)
     return None
+
+
+# --- Urgency ---
+# Severity only ever adds urgency. The dataset is too rough to tell anyone that
+# their symptoms are harmless, so even the lowest advice names a limit.
+SEVERE_LEVEL = 7
+MODERATE_LEVEL = 5
+
+SEE_DOCTOR_TODAY = "At least one of these symptoms can be serious: contact a doctor today."
+SEE_DOCTOR_SOON = ("Contact a doctor if these symptoms get worse or do not improve within "
+                   "a day or two.")
+SEE_DOCTOR_IF_LASTING = "See a doctor if this lasts, gets worse, or worries you."
+
+
+def urgency_advice(symptoms, severity) -> str:
+    """Say when to see a doctor, going by the most severe symptom.
+
+    `severity` comes from load_severity(). A symptom it does not have counts as moderate.
+    """
+    worst = max((severity.get(" ".join(tokenize(s)), MODERATE_LEVEL) for s in symptoms),
+                default=MODERATE_LEVEL)
+    if worst >= SEVERE_LEVEL:
+        return SEE_DOCTOR_TODAY
+    return SEE_DOCTOR_SOON if worst >= MODERATE_LEVEL else SEE_DOCTOR_IF_LASTING
 
 
 def with_disclaimer(response: str, tag: str) -> str:

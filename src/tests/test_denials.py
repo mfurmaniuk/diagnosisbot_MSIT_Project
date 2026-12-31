@@ -97,9 +97,9 @@ def test_other_symptoms_are_still_checked(make_context):
     assert "headache" in response and "chest pain" not in response
 
 
-def test_denial_alone_is_not_logged_as_misunderstood(make_context, isolated_exceptions_log):
+def test_denial_alone_is_not_logged_as_misunderstood(make_context, isolated_log):
     chatbot.get_response("no chest pain", make_context(tag="greeting", similarity=0.1), [])
-    assert not isolated_exceptions_log.exists()
+    assert not isolated_log.exists()
 
 
 def test_no_reminder_without_a_denial(make_context):

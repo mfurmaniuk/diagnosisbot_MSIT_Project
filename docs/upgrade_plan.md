@@ -1,6 +1,6 @@
 # TriageBot Upgrade Plan: From Bag-of-Words Chatbot to Hybrid AI Triage Assistant
 
-**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14); Phase 1 implemented (2026-12-30, PR #15); Phase 2 evaluation implemented (2026-12-30)
+**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14); Phase 1 implemented (2026-12-30, PR #15); Phase 2 evaluation implemented (2026-12-30); Phases 3 and 4 implemented (2026-12-31, PRs #18 and #20); Phase 5 in progress
 **Date:** 2026-09-04
 **Deciders:** Michael (project owner)
 
@@ -150,9 +150,16 @@ Durations assume a part-time/evenings-and-weekends pace — treat them as relati
 
 **Phase 3 — Hosted-AI conversational/RAG layer (~2 weeks). ✅ Done.** Differences from the plan below: simple small talk is answered locally instead of by a cheaper model, Claude picks symptoms from the known list instead of calling `extract_symptoms`, and severity comes with the symptom check. Wire in Claude via tool-use: local functions (`extract_symptoms`, `predict_disease`, `lookup_disease_info`, `lookup_precautions`, `lookup_severity`) become callable tools; Claude orchestrates and explains, constrained to what the tools return. Add model-tier routing (cheaper/faster model for simple turns, escalate only when needed) and prompt caching on the system prompt for cost control. *Skill focus: tool-use API design, RAG, prompt/cost engineering.*
 
-**Phase 4 — Web app, stretch goal (~2–3 weeks). App built; deployment waits for the host details in §10.** Build the Flask app around the now-modular pipeline; session-based (not account-linked) conversation state; confirm and configure deployment on your host (Python version, WSGI setup, outbound API access, MySQL connection). *Skill focus: web app architecture, WSGI deployment, secrets management.*
+**Phase 4 — Web app (~2–3 weeks). ✅ Done (PR #20).** Build the Flask app around the now-modular pipeline, with conversation state that is not linked to an account. Runs on the local computer only; hosting moved to Phase 6. *Skill focus: web app architecture.*
 
-**Phase 5 — Hardening (~1–2 weeks, ongoing).** Rate limiting if public; use the existing-but-unused `Symptom_severity.csv` data to bias urgency language; turn `exceptions.txt` into a structured, de-identified log for reviewing misunderstood inputs over time.
+**Phase 5 — Hardening (~1–2 weeks, ongoing). ✅ First part implemented (2026-12-31).** Rate limiting and a daily cap on Claude; `Symptom_severity.csv` used to say when to see a doctor (it only adds urgency, because its numbers are rough); `exceptions.txt` replaced by a structured, de-identified log for reviewing misunderstood inputs over time. Still open: more testing before anything is public. *Skill focus: security, privacy, testing.*
+
+**Phase 6 — Hosting, stretch goal.** Starts only when Phase 5 testing is finished. *Skill focus: WSGI deployment, secrets management.*
+
+- Confirm the host details in §10 and set up the app there as one process.
+- HTTPS, and `ProxyFix` set for the host's proxy. Without it, all visitors share one rate limit.
+- Secrets in the host's settings, a separate API key, and a spending limit in the Claude Console.
+- Review §6 again, and add a privacy page.
 
 ## 9. Consequences
 
@@ -162,7 +169,7 @@ Durations assume a part-time/evenings-and-weekends pace — treat them as relati
 
 ## 10. Open Items to Confirm
 
-1. Your web host's exact Python deployment mechanism and whether it allows outbound calls to the Claude API — needed before Phase 4, not before. *Still open. Also check the memory limit: the app used about 1.5 GB in a local test on Windows (2026-12-31), and it must run as one process.*
+1. Your web host's exact Python deployment mechanism and whether it allows outbound calls to the Claude API — needed before Phase 6, not before. *Still open. Also check the memory limit: the app used about 1.5 GB in a local test on Windows (2026-12-31), and it must run as one process.*
 2. Whether you want to keep the MongoDB data path as a future exercise or retire it now (Phase 1). *The `mongodb/` folder is no longer in the repo; it remains in git history.*
 3. Actual hardware available for the optional local fine-tuning stretch goal in Phase 2 (RAM/VRAM), which decides between Llama 3.3 8B and Phi-4-mini 3.8B.
 

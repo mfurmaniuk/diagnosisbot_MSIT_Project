@@ -159,5 +159,6 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Raw user messages logged by the chatbot; may contain health details
+# Messages the chatbot did not understand. exceptions.txt is the old log, with raw text.
+src/db/misunderstood.jsonl
 src/db/exceptions.txt

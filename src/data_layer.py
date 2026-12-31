@@ -169,12 +169,23 @@ def load_lookup_data():
     return _clean(*rows)
 
 
+# The dataset rates these far too low (confusion is a 2, a runny nose a 5).
+SEVERITY_CORRECTIONS = {
+    "altered sensorium": 7,
+    "acute liver failure": 7,
+    "bloody stool": 7,
+    "yellowing of eyes": 7,
+    "yellowish skin": 7,
+}
+
+
 def load_severity():
     """Return {symptom in plain words: severity from 1 to 7}, always from the CSV."""
     severity = {}
     for symptom, level in pd.read_csv(SEVERITY_CSV).itertuples(index=False, name=None):
         name = _name_key(symptom.replace("_", " "))
         severity[name] = max(int(level), severity.get(name, 0))
+    severity.update(SEVERITY_CORRECTIONS)
     return severity
 
 

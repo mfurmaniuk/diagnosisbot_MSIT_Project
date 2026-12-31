@@ -13,3 +13,9 @@ TRIAGEBOT_CLAUDE_MODEL=""
 # Optional: address of the web app, by default 127.0.0.1 (this computer only) and 8000
 TRIAGEBOT_WEB_HOST=""
 TRIAGEBOT_WEB_PORT=""
+# Optional: other names or addresses that people open the web app with, separated by commas
+TRIAGEBOT_WEB_NAMES=""
+# off (default) or on: save messages the web app does not understand, without personal details
+TRIAGEBOT_WEB_LOG="off"
+# Optional: how many web messages Claude may answer per day, for all visitors together (200)
+TRIAGEBOT_CLAUDE_DAILY_LIMIT=""
