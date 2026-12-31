@@ -41,8 +41,8 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 
 1. **Red flags** (`safety.py`) on the raw text.
 2. **Symptom extraction** (`symptoms.py`): exact phrases, then the synonyms table `db/symptom_synonyms.json`, then conservative typo matching. Longest phrase wins. No negation handling ("no fever" counts as fever). Extracted emergency symptoms also stop here.
-3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `exceptions.txt`. If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used; history is recorded but not used for routing.
-4. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.h5`, trained on `Training.csv`); `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
+3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `src/db/exceptions.txt` (git-ignored: it holds raw user messages). If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used; history is recorded but not used for routing.
+4. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.py`) and names one disease only at `CLEAR_MATCH_CONFIDENCE` or above, otherwise it lists the top three; `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
 
 **Data layer (`data_layer.py`)** loads descriptions and treatments from MySQL, falling back to CSV for both if MySQL is unreachable or a table is empty. `canonical_disease_name()` unifies the different spellings used by Training.csv, the CSVs and MySQL; add new variants to `_NAME_VARIANTS`, and everyday names ("piles", "UTI") to `COMMON_NAMES`. `prognosis_labels` stays raw because its order must match the trained model. Conflicting treatment rows for one disease are ignored with a warning.
 
@@ -51,6 +51,8 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 - `/retrain` — reload data and retrain model
 - `/add_disease|<name>|<description>` — insert into MySQL and reload
 - `/remove_disease|<name>` — delete from MySQL and reload
+
+**Symptom model (`symptom_model.py`)** trains on random partial symptom lists drawn from the 304 distinct rows of `Training.csv`. Always drop duplicates before splitting: the raw file repeats each row about 16 times, and every `Testing.csv` row is also in it. After changing the training, run `src/evaluate_symptom_model.py`, update `docs/evaluation/README.md`, and retrain.
 
 ## Data Setup
 
@@ -64,5 +66,5 @@ Databases loaded before Phase 1 also need `03_fix_treatment_names.sql`: Hypothyr
 
 ## Known Issues
 
-- The symptom model is trained and checked on near-duplicate data, so its accuracy is not a real estimate. Planned: Phase 2 evaluation.
+- The dataset has no disease prevalence, so rare, serious diseases can rank first for common symptoms ("headache and vomiting" gives brain hemorrhage at about 60%).
 - Symptom extraction ignores negation.

@@ -7,6 +7,7 @@ import pytest
 os.environ["TRIAGEBOT_DATA_SOURCE"] = "csv"
 
 import chatbot
+import symptom_model as symptom_model_module
 from intent_router import load_encoder
 from symptoms import load_synonyms
 
@@ -67,9 +68,10 @@ def symptom_training():
 
 @pytest.fixture(scope="session")
 def symptom_model():
-    if not os.path.exists(chatbot.SYMPTOM_MODEL_PATH):
+    path = symptom_model_module.SYMPTOM_MODEL_PATH
+    if not os.path.exists(path):
         pytest.skip("symptom_model.h5 not found; run the chatbot once to train it")
-    return chatbot.keras.models.load_model(chatbot.SYMPTOM_MODEL_PATH)
+    return symptom_model_module.keras.models.load_model(path, compile=False)
 
 
 @pytest.fixture(scope="session")
@@ -84,10 +86,11 @@ def make_context(intents_data, lookup_data, symptom_training):
     disease_data, symptom_data = lookup_data
     _, _, symptom_cols, prognosis_labels = symptom_training
 
-    def _make(tag=None, similarity=0.99, router=None, symptom_model=None):
+    def _make(tag=None, similarity=0.99, router=None, symptom_model=None, disease_probs=None):
         if symptom_model is None:
             sym_probs = np.zeros(len(prognosis_labels))
-            sym_probs[0] = 0.8
+            for index, prob in (disease_probs or {0: 0.9}).items():
+                sym_probs[index] = prob
             symptom_model = StubModel(sym_probs)
         return chatbot.BotContext(router or StubRouter(tag, similarity), intents_data,
                                   disease_data, symptom_data, symptom_model, symptom_cols,

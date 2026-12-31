@@ -1,6 +1,6 @@
 # TriageBot Upgrade Plan: From Bag-of-Words Chatbot to Hybrid AI Triage Assistant
 
-**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14); Phase 1 implemented (2026-12-30)
+**Status:** Accepted — Phase 0 implemented (2026-12-27, PR #14); Phase 1 implemented (2026-12-30, PR #15); Phase 2 evaluation implemented (2026-12-30)
 **Date:** 2026-09-04
 **Deciders:** Michael (project owner)
 
@@ -146,7 +146,7 @@ Durations assume a part-time/evenings-and-weekends pace — treat them as relati
 
 **Phase 1 — Modernize the local pipeline (~2–3 weeks). ✅ Done.** Swap bag-of-words intent classification for sentence-embedding similarity. Improve symptom extraction beyond exact substring matching (fuzzy matching / a synonyms table). Flip the default data path to MySQL, keep CSV as fallback. Finish or deliberately retire `merged_model()` and `create_db_model()` rather than leaving them half-done (both retired; the code was already gone). *Skill focus: modern NLP techniques, data-layer architecture.*
 
-**Phase 2 — Real ML evaluation + optional local fine-tuning (~2–4 weeks).** Add proper train/val/test splitting and metrics (accuracy, per-class F1, confusion matrix) for the symptom→disease model. Train a second model type (gradient-boosted trees) on the same data as a comparison exercise. Optional stretch: LoRA fine-tune a small local open-weight model on your dialogue data as a dedicated local-LLM learning milestone. *Skill focus: ML evaluation methodology, model comparison, fine-tuning.*
+**Phase 2 — Real ML evaluation + optional local fine-tuning (~2–4 weeks). ✅ Evaluation done ([results](evaluation/README.md)); optional fine-tuning not started.** Add proper train/val/test splitting and metrics (accuracy, per-class F1, confusion matrix) for the symptom→disease model. Train a second model type (gradient-boosted trees) on the same data as a comparison exercise. Optional stretch: LoRA fine-tune a small local open-weight model on your dialogue data as a dedicated local-LLM learning milestone. *Skill focus: ML evaluation methodology, model comparison, fine-tuning.*
 
 **Phase 3 — Hosted-AI conversational/RAG layer (~2 weeks).** Wire in Claude via tool-use: local functions (`extract_symptoms`, `predict_disease`, `lookup_disease_info`, `lookup_precautions`, `lookup_severity`) become callable tools; Claude orchestrates and explains, constrained to what the tools return. Add model-tier routing (cheaper/faster model for simple turns, escalate only when needed) and prompt caching on the system prompt for cost control. *Skill focus: tool-use API design, RAG, prompt/cost engineering.*
 
