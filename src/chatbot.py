@@ -7,14 +7,15 @@
 import json
 import os
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from claude_assistant import PRIVACY_NOTICE, AssistantUnavailable, load_assistant
 from data_layer import (COMMON_NAMES, add_disease, canonical_disease_name, load_lookup_data,
-                        remove_disease)
+                        load_severity, remove_disease)
 from intent_router import IntentRouter, load_encoder
 from safety import DISCLAIMER, check_red_flags, check_symptom_red_flags, with_disclaimer
-from symptom_model import (SYMPTOM_MODEL_PATH, build_symptom_vector,
+from symptom_model import (CLEAR_MATCH_CONFIDENCE, SYMPTOM_MODEL_PATH, build_symptom_vector,
                            load_or_train_symptom_model, load_symptom_training_data, rank_diseases)
 from symptoms import extract_symptoms, load_synonyms, tokenize
 
@@ -26,10 +27,10 @@ INTENTS_PATH = os.path.join(BASE_DIR, "db", "intents.json")
 EXCEPTIONS_PATH = os.path.join(BASE_DIR, "db", "exceptions.txt")
 # Cosine similarity to the closest example pattern; not a probability.
 INTENT_SIMILARITY_THRESHOLD = 0.45
-# Below this the bot lists several conditions instead of naming one. The model's
-# confidence is close to its accuracy on held-out data (docs/evaluation/), so a
-# named disease should be right at least about 8 times in 10 on that data.
-CLEAR_MATCH_CONFIDENCE = 0.8
+# Small talk this close to an example is answered locally even when Claude is on:
+# it costs nothing and the message is not sent anywhere.
+SMALL_TALK_TAGS = frozenset({"greeting", "goodbye", "chatbot", "name"})
+SMALL_TALK_SIMILARITY = 0.8
 NOT_UNDERSTOOD_MESSAGE = "Sorry, I didn't understand you!"
 
 
@@ -44,6 +45,8 @@ class BotContext:
     symptom_cols: list
     prognosis_labels: list
     synonyms: dict
+    severity: dict = field(default_factory=dict)
+    assistant: Any = None  # ClaudeAssistant, or None for local answers only
 
 def load_data():
     """Load intents.json plus the disease and treatment lookups."""
@@ -129,29 +132,41 @@ def build_context():
     symptom_model = load_or_train_symptom_model(X_sym, y_sym, len(prognosis_labels))
     return BotContext(build_router(data, disease_data, load_encoder()), data,
                       disease_data, symptom_data,
-                      symptom_model, symptom_cols, prognosis_labels, load_synonyms())
+                      symptom_model, symptom_cols, prognosis_labels, load_synonyms(),
+                      load_severity(), load_assistant())
 
 def reload_lookup_data(ctx):
     """Refresh intents and disease/precaution lookups without retraining."""
     ctx.data, ctx.disease_data, ctx.symptom_data = load_data()
     ctx.router = build_router(ctx.data, ctx.disease_data, ctx.router.encoder)
 
-def route(inp, symptoms_found, router):
-    """Pick the intent for a message; returns (tag, understood)."""
-    tag, similarity = router.predict(inp)
+def choose_intent(tag, similarity, symptoms_found):
+    """Settle the intent from the router's guess; returns (tag, understood)."""
     understood = similarity > INTENT_SIMILARITY_THRESHOLD
     if symptoms_found and not (understood and tag in ("disease_info", "symptom_info")):
         # Naming a symptom is a request to check it, however it was phrased.
         return "symptom_check", True
     return tag, understood
 
+def ask_claude(inp, ctx, history):
+    """Return Claude's reply, or None if the local pipeline should answer."""
+    try:
+        response, remember = ctx.assistant.reply(inp, ctx, history)
+    except AssistantUnavailable as e:
+        print(f"(Claude is not available: {e}. Using the local answer instead.)")
+        return None
+    if remember:
+        update_history(history, inp, response)
+    return response
+
 def get_response(inp, ctx, history):
     """Produce the bot's reply to one user message.
 
     The red-flag safety checks run first and bypass the models entirely when
-    they match. Only the current message is used for routing; history is kept
-    for the conversational layer planned in Phase 3. Health-related replies
-    always carry the disclaimer.
+    they match. If Claude is on, it answers everything except clear small talk,
+    and the local pipeline is the fallback. The local pipeline uses only the
+    current message; history is for Claude. Health-related replies always carry
+    the disclaimer.
     """
     # Emergency text is not logged and not added to history: it should not be
     # persisted.
@@ -163,7 +178,15 @@ def get_response(inp, ctx, history):
     if red_flag:
         return red_flag.message
 
-    tag, understood = route(inp, symptoms_found, ctx.router)
+    tag, similarity = ctx.router.predict(inp)
+    small_talk = (not symptoms_found and tag in SMALL_TALK_TAGS
+                  and similarity >= SMALL_TALK_SIMILARITY)
+    if ctx.assistant and inp.strip() and not small_talk:
+        response = ask_claude(inp, ctx, history)
+        if response is not None:
+            return response
+
+    tag, understood = choose_intent(tag, similarity, symptoms_found)
     if not understood:
         log_exception(inp, tag)
         return NOT_UNDERSTOOD_MESSAGE
@@ -217,6 +240,8 @@ def chat(ctx):
     print("Welcome to TriageBot to help you with your health needs.")
     print(DISCLAIMER)
     print("If you think you are having a medical emergency, call 911 (or your local emergency number) now.")
+    if ctx.assistant:
+        print(PRIVACY_NOTICE)
     print(command_help())
     print("Please let us know how you are feeling!")
     while True:

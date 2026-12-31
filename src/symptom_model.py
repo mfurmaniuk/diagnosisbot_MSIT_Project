@@ -16,6 +16,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TRAINING_CSV = os.path.join(BASE_DIR, "db", "source_data", "chatbot-symptom-checker", "Training.csv")
 SYMPTOM_MODEL_PATH = os.path.join(BASE_DIR, "symptom_model.h5")
 
+# Below this the bot lists several conditions instead of naming one. The model's
+# confidence is close to its accuracy on held-out data (docs/evaluation/), so a
+# named disease should be right at least about 8 times in 10 on that data.
+CLEAR_MATCH_CONFIDENCE = 0.8
+
 SAMPLES_PER_DISEASE = 200
 # How many symptoms a training sample keeps; None keeps the whole row. The same
 # choices apply to every disease, so that a short list is not in itself evidence

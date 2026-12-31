@@ -5,3 +5,8 @@ MYSQL_DB=""
 MYSQL_SERVER=""
 # mysql (default, falls back to CSV) or csv
 TRIAGEBOT_DATA_SOURCE="mysql"
+# off (default) or claude. "claude" sends chat messages to the Anthropic API, which is billed to your key.
+TRIAGEBOT_ASSISTANT="off"
+ANTHROPIC_API_KEY=""
+# Optional: another Claude model than the default, claude-opus-5-6
+TRIAGEBOT_CLAUDE_MODEL=""

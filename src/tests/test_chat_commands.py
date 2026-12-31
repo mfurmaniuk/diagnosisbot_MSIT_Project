@@ -1,5 +1,7 @@
 """Tests for the command handling in the chat() loop."""
 
+from types import SimpleNamespace
+
 import pytest
 
 import chatbot
@@ -17,7 +19,7 @@ def run_chat(monkeypatch, capsys):
         monkeypatch.setattr("builtins.input", fake_input)
         # Commands must never reach the models.
         monkeypatch.setattr(chatbot, "get_response", lambda *args: "BOT REPLY")
-        chatbot.chat(ctx=None)
+        chatbot.chat(ctx=SimpleNamespace(assistant=None))
         return capsys.readouterr().out.split("how you are feeling!\n", 1)
 
     return _run
