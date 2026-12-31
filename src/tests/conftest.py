@@ -3,7 +3,12 @@ import os
 import numpy as np
 import pytest
 
+# Tests must not depend on a local MySQL server. Set before chatbot is imported.
+os.environ["TRIAGEBOT_DATA_SOURCE"] = "csv"
+
 import chatbot
+from intent_router import load_encoder
+from symptoms import load_synonyms
 
 
 class StubModel:
@@ -18,11 +23,21 @@ class StubModel:
         return self.probs
 
 
-class ExplodingModel:
-    """A model that fails the test if it is ever called."""
+class StubRouter:
+    """Stands in for IntentRouter: always predicts the same tag and similarity."""
 
-    def predict(self, x, verbose=0):
-        raise AssertionError("model.predict() should not have been called")
+    def __init__(self, tag, similarity):
+        self.result = (tag, similarity)
+
+    def predict(self, text):
+        return self.result
+
+
+class ExplodingModel:
+    """A model or router that fails the test if it is ever called."""
+
+    def predict(self, *args, **kwargs):
+        raise AssertionError("predict() should not have been called")
 
 
 @pytest.fixture(autouse=True)
@@ -46,12 +61,6 @@ def lookup_data():
 
 
 @pytest.fixture(scope="session")
-def vocab(intents_data):
-    words, labels, docs_x, docs_y = chatbot.preprocess_data(intents_data)
-    return words, labels, docs_x, docs_y
-
-
-@pytest.fixture(scope="session")
 def symptom_training():
     return chatbot.load_symptom_training_data()
 
@@ -64,29 +73,24 @@ def symptom_model():
 
 
 @pytest.fixture(scope="session")
-def intent_model():
-    if not os.path.exists(chatbot.MODEL_PATH):
-        pytest.skip("model.h5 not found; run the chatbot once to train it")
-    return chatbot.keras.models.load_model(chatbot.MODEL_PATH)
+def router(intents_data, lookup_data):
+    """The real embedding router (downloads the model on first use)."""
+    return chatbot.build_router(intents_data, lookup_data[0], load_encoder())
 
 
 @pytest.fixture
-def make_context(intents_data, lookup_data, vocab, symptom_training):
-    """Build a BotContext whose intent model always predicts `tag` with `confidence`."""
-    words, labels, _, _ = vocab
+def make_context(intents_data, lookup_data, symptom_training):
+    """Build a BotContext whose router always predicts `tag` with `similarity`."""
     disease_data, symptom_data = lookup_data
     _, _, symptom_cols, prognosis_labels = symptom_training
 
-    def _make(tag=None, confidence=0.99, model=None, symptom_model=None):
-        if model is None:
-            probs = np.zeros(len(labels))
-            probs[labels.index(tag)] = confidence
-            model = StubModel(probs)
+    def _make(tag=None, similarity=0.99, router=None, symptom_model=None):
         if symptom_model is None:
             sym_probs = np.zeros(len(prognosis_labels))
             sym_probs[0] = 0.8
             symptom_model = StubModel(sym_probs)
-        return chatbot.BotContext(model, words, labels, intents_data, disease_data,
-                                  symptom_data, symptom_model, symptom_cols, prognosis_labels)
+        return chatbot.BotContext(router or StubRouter(tag, similarity), intents_data,
+                                  disease_data, symptom_data, symptom_model, symptom_cols,
+                                  prognosis_labels, load_synonyms())
 
     return _make
