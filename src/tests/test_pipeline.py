@@ -1,5 +1,7 @@
 """End-to-end tests of get_response(): safety routing, disclaimers, and model regressions."""
 
+import json
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -49,12 +51,12 @@ def test_red_flag_bypasses_all_models(make_context, text, message):
     assert chatbot.get_response(text, ctx, history) == message
 
 
-def test_red_flag_is_not_logged_or_remembered(make_context, isolated_exceptions_log):
+def test_red_flag_is_not_logged_or_remembered(make_context, isolated_log):
     ctx = make_context(router=ExplodingModel())
     history = []
     chatbot.get_response("I have chest pain", ctx, history)
     assert history == []
-    assert not isolated_exceptions_log.exists()
+    assert not isolated_log.exists()
 
 
 def test_symptom_check_includes_prediction_and_disclaimer(make_context):
@@ -103,12 +105,13 @@ def test_small_talk_has_no_disclaimer(make_context, intents_data):
     assert response in greetings
 
 
-def test_low_similarity_is_rejected_and_logged(make_context, isolated_exceptions_log):
+def test_low_similarity_is_rejected_and_logged(make_context, isolated_log):
     ctx = make_context(tag="greeting", similarity=0.1)
     history = []
     assert chatbot.get_response("blorp", ctx, history) == chatbot.NOT_UNDERSTOOD_MESSAGE
     assert history == []
-    assert "blorp" in isolated_exceptions_log.read_text()
+    entry = json.loads(isolated_log.read_text())
+    assert entry["reason"] == "no intent" and entry["text"] == "_"
 
 
 def test_successful_reply_is_added_to_history(make_context):

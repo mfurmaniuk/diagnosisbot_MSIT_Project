@@ -7,9 +7,15 @@ import pytest
 os.environ["TRIAGEBOT_DATA_SOURCE"] = "csv"
 # Nor may they send anything to the Claude API, whatever src/.env says.
 os.environ["TRIAGEBOT_ASSISTANT"] = "off"
+# Empty values also stop src/.env from setting these.
+for _name in ("HOST", "PORT", "NAMES", "LOG"):
+    os.environ[f"TRIAGEBOT_WEB_{_name}"] = ""
+os.environ["TRIAGEBOT_CLAUDE_DAILY_LIMIT"] = ""
 
 import chatbot
+import misunderstood_log
 import symptom_model as symptom_model_module
+from data_layer import load_severity
 from intent_router import load_encoder
 from symptoms import load_synonyms
 
@@ -44,10 +50,10 @@ class ExplodingModel:
 
 
 @pytest.fixture(autouse=True)
-def isolated_exceptions_log(tmp_path, monkeypatch):
-    """Keep tests from writing to the real src/db/exceptions.txt."""
-    path = tmp_path / "exceptions.txt"
-    monkeypatch.setattr(chatbot, "EXCEPTIONS_PATH", str(path))
+def isolated_log(tmp_path, monkeypatch):
+    """Keep tests from writing to the real src/db/misunderstood.jsonl."""
+    path = tmp_path / "misunderstood.jsonl"
+    monkeypatch.setattr(misunderstood_log, "LOG_PATH", str(path))
     return path
 
 
@@ -96,6 +102,6 @@ def make_context(intents_data, lookup_data, symptom_training):
             symptom_model = StubModel(sym_probs)
         return chatbot.BotContext(router or StubRouter(tag, similarity), intents_data,
                                   disease_data, symptom_data, symptom_model, symptom_cols,
-                                  prognosis_labels, load_synonyms())
+                                  prognosis_labels, load_synonyms(), load_severity())
 
     return _make

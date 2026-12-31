@@ -13,7 +13,7 @@ import anthropic
 
 from data_layer import COMMON_NAMES, canonical_disease_name
 from safety import (CRISIS_MESSAGE, DISCLAIMER, EMERGENCY_MESSAGE, check_symptom_red_flags,
-                    with_disclaimer)
+                    urgency_advice, with_disclaimer)
 from symptom_model import CLEAR_MATCH_CONFIDENCE, build_symptom_vector, rank_diseases
 from symptoms import tokenize
 
@@ -54,7 +54,9 @@ About check_symptoms results: the percentages say how well the symptoms fit each
 a small dataset. They are not the chance of having it, and they ignore how common a condition \
 is, so rare, serious conditions can rank too high. Say so plainly when a serious condition is \
 listed. When clear_match is false, present the results as several possibilities, name the \
-percentages, and ask about other symptoms.
+percentages, and ask about other symptoms. Always pass on when_to_see_a_doctor. You may advise \
+seeing a doctor sooner than it says, never later, and never call symptoms harmless: the \
+severity numbers are rough.
 
 Treatment steps come from the same dataset. Pass them on as general information, not \
 instructions.
@@ -98,8 +100,8 @@ def build_tools(ctx):
         {
             "name": "check_symptoms",
             "description": "Compare the person's current symptoms with the conditions in the "
-                           "dataset. Returns the closest conditions and a severity for each "
-                           "symptom, from 1 (mild) to 7 (severe).",
+                           "dataset. Returns the closest conditions, a rough severity for "
+                           "each symptom, from 1 to 7 (severe), and when to see a doctor.",
             "input_schema": {
                 "type": "object",
                 "properties": {"symptoms": {
@@ -155,6 +157,7 @@ def check_symptoms(ctx, symptoms):
         "closest_conditions": [{"name": canonical_disease_name(name), "fit": f"{fit:.0%}"}
                                for name, fit in ranked],
         "severity": {s: ctx.severity.get(s) for s in symptoms},
+        "when_to_see_a_doctor": urgency_advice(known, ctx.severity),
     }
 
 

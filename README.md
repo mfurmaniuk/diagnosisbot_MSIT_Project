@@ -7,7 +7,7 @@ A Triage AI Chatbot that uses Disease and Symptom data to help diagnose what a U
 This is a chatbot which works with tensorflow 2.1 and higher.<br>
 It uses disease data from Kaggle.com on Diseases and Symptoms, which is contained in MySQL and CSV versions.<br>
 The intents.json contains the intitial patterns and responses for the chatbot to interact with the User. Messages are matched to them with a local sentence-embedding model.<br>
-It also saves wrong answers with predicted category in a text file named as 'exceptions.txt'<br>
+Messages it does not understand are saved in src/db/misunderstood.jsonl, without names, numbers or other words it does not know. Versions before Phase 5 saved the raw text in src/db/exceptions.txt; delete that file if you no longer need it.<br>
 
 Install the requirements into the venv:
 ```.venv/Scripts/python.exe -m pip install -r requirements.txt```
@@ -52,10 +52,13 @@ Then open http://127.0.0.1:8000. Press Ctrl+C to stop it.
 
 - Only your own computer can open it by default. To change the address, set TRIAGEBOT_WEB_HOST and TRIAGEBOT_WEB_PORT in src/.env.
 - There are no accounts or cookies. A conversation is kept in memory only: it is gone when the app stops, and is forgotten after 30 minutes without messages, or when you press "New conversation". Reloading the page starts a new one.
-- Messages it does not understand are not saved to exceptions.txt, unlike in the command-line version.
+- Messages it does not understand are only saved if you set TRIAGEBOT_WEB_LOG=on. The page then says so.
+- One visitor can send 10 messages a minute and 100 an hour. For this, addresses are kept in memory for up to an hour. Someone who describes an emergency gets the emergency message even over the limit.
+- Claude answers at most 200 web messages in 24 hours, for all visitors together; after that the answers are local. Set TRIAGEBOT_CLAUDE_DAILY_LIMIT to change this. The count starts again when the app restarts, so also set a spending limit in the Claude Console.
+- The app only answers to the names localhost and 127.0.0.1, and to TRIAGEBOT_WEB_HOST. List any other names or addresses in TRIAGEBOT_WEB_NAMES.
 - The admin commands only work in the command-line version.
 
-**It is not ready for the public internet yet.** It has no rate limiting, so with Claude on, anyone who can open it can run up costs on your API key. It also needs HTTPS in front of it.
+**It is not ready for the public internet yet.** It needs HTTPS and hosting setup first, see Phase 6 in [docs/upgrade_plan.md](docs/upgrade_plan.md).
 
 ## Interactions
 Feel free to check on the chatbot, ask about diseases, or tell it how you are feeling.

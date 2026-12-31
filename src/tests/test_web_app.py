@@ -137,10 +137,10 @@ def test_only_json_is_accepted(make_client):
         assert make_client().post("/api/chat", **kwargs).status_code == 415
 
 
-def test_unrecognized_messages_are_not_logged(make_client, isolated_exceptions_log):
+def test_unrecognized_messages_are_not_logged(make_client, isolated_log):
     data = say(make_client(similarity=0.1), "my private problem").get_json()
     assert data["reply"] == chatbot.NOT_UNDERSTOOD_MESSAGE
-    assert not isolated_exceptions_log.exists()
+    assert not isolated_log.exists()
 
 
 @pytest.mark.parametrize("command", ["/retrain", "/add_disease|x|y", "/remove_disease|Malaria"])
@@ -189,3 +189,92 @@ def test_models_are_used_by_one_thread_at_a_time():
     for thread in threads:
         thread.join()
     assert most == [1] * 5
+
+
+# --- Limits -------------------------------------------------------------------
+
+def test_visitor_is_limited_but_still_gets_the_emergency_message(make_client):
+    client = make_client()
+    count = web_app.VISITOR_LIMITS[0][0]
+    replies = [say(client, "I have itching") for _ in range(count + 1)]
+    assert [r.status_code for r in replies] == [200] * count + [429]
+    assert "911" in replies[-1].get_json()["error"]
+
+    first = replies[0].get_json()["conversation"]
+    for message, expected in (("I have chest pain", EMERGENCY_MESSAGE),
+                              ("I want to die", CRISIS_MESSAGE)):
+        data = say(client, message, first).get_json()
+        assert data["reply"] == expected and data["urgent"] is True
+        assert data["conversation"] == first
+    # A plain denial is not an emergency here either.
+    assert say(client, "I have no chest pain").status_code == 429
+
+
+def test_visitors_do_not_limit_each_other(make_client):
+    client = make_client()
+    for _ in range(web_app.VISITOR_LIMITS[0][0] + 1):
+        last = say(client, "I have itching")
+    assert last.status_code == 429
+    other = client.post("/api/chat", json={"message": "I have itching"},
+                        environ_base={"REMOTE_ADDR": "192.0.2.7"})
+    assert other.status_code == 200
+
+
+def test_long_emergency_message_still_gets_the_emergency_message(make_client):
+    data = say(make_client(), "a " * web_app.MAX_MESSAGE_LENGTH + "I have chest pain").get_json()
+    assert data["reply"] == EMERGENCY_MESSAGE
+
+
+def test_only_one_message_at_a_time_per_conversation(make_client):
+    client = make_client()
+    conversation_id, conversation = store_of(client).get_or_create(None)
+    with conversation.lock:
+        assert say(client, "I have itching", conversation_id).status_code == 429
+        data = say(client, "I have chest pain", conversation_id).get_json()
+        assert data["reply"] == EMERGENCY_MESSAGE
+    assert say(client, "I have itching", conversation_id).status_code == 200
+
+
+def test_conversation_is_usable_after_a_crash(make_client, monkeypatch):
+    client = make_client()
+    conversation = say(client, "I have itching").get_json()["conversation"]
+    with monkeypatch.context() as patch:
+        patch.setattr(web_app, "get_response", lambda *args: 1 / 0)
+        assert say(client, "I have itching", conversation).status_code == 500
+    assert say(client, "I have itching", conversation).status_code == 200
+
+
+def test_local_answers_after_the_daily_claude_limit(make_client, monkeypatch):
+    monkeypatch.setenv("TRIAGEBOT_CLAUDE_DAILY_LIMIT", "1")
+    client = make_client(FakeAssistant())
+    assert "earlier" in say(client, "I have itching").get_json()["reply"]
+    data = say(client, "I have itching").get_json()
+    assert "itching" in data["reply"] and DISCLAIMER in data["reply"]
+
+
+# --- Settings -----------------------------------------------------------------
+
+def test_unknown_host_names_are_refused(make_client, monkeypatch):
+    def status(client, name):
+        return client.get("/", headers={"Host": name}).status_code
+
+    client = make_client()
+    assert status(client, "evil.example") == 400
+    assert status(client, "localhost:8000") == status(client, "127.0.0.1:8000") == 200
+    monkeypatch.setenv("TRIAGEBOT_WEB_NAMES", "bot.example, other.example")
+    assert status(make_client(), "other.example") == 200
+
+
+def test_web_log_is_optional_and_announced(make_client, monkeypatch, isolated_log):
+    assert "not understand are saved" not in make_client().get("/").get_data(as_text=True)
+    monkeypatch.setenv("TRIAGEBOT_WEB_LOG", "on")
+    client = make_client(similarity=0.1)
+    assert "not understand are saved" in client.get("/").get_data(as_text=True)
+    say(client, "Jane blorp")
+    assert '"text": "_ _"' in isolated_log.read_text()
+
+
+def test_bad_web_log_setting_is_an_error(make_client, monkeypatch):
+    monkeypatch.setenv("TRIAGEBOT_WEB_LOG", "yes")
+    with pytest.raises(ValueError):
+        make_client()
