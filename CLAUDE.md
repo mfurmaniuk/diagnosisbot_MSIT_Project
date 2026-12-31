@@ -10,6 +10,12 @@ Code lives in `src/`; data paths are resolved relative to `src/chatbot.py`, so i
 .venv/Scripts/python.exe src/chatbot.py
 ```
 
+Web version, on http://127.0.0.1:8000 (`TRIAGEBOT_WEB_HOST` and `TRIAGEBOT_WEB_PORT` change this):
+
+```bash
+.venv/Scripts/python.exe src/web_app.py
+```
+
 To force symptom-model retraining, delete `src/symptom_model.h5` before running, or use the `/retrain` runtime command. Intent routing needs no training: edits to `intents.json` take effect on restart.
 
 ## Running Tests
@@ -52,7 +58,14 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 
 **Data layer (`data_layer.py`)** loads descriptions and treatments from MySQL, falling back to CSV for both if MySQL is unreachable or a table is empty. `canonical_disease_name()` unifies the different spellings used by Training.csv, the CSVs and MySQL; add new variants to `_NAME_VARIANTS`, and everyday names ("piles", "UTI") to `COMMON_NAMES`. `prognosis_labels` stays raw because its order must match the trained model. Conflicting treatment rows for one disease are ignored with a warning.
 
-**Special chat commands** (entered at the `Patient:` prompt):
+**Web app (`web_app.py`)** wraps `get_response()` in Flask, served by Waitress; `create_app(ctx)` takes a stub context in tests. Page: `templates/index.html`, `static/chat.js`, `static/style.css`.
+- Conversations live in memory only (`ConversationStore`), under a random id that the page sends with each message. No cookies. So run it as **one process** with threads; a second process would not know the conversation.
+- Health messages must not be written to disk or logs: the app sets `log_unrecognized=False` on its context.
+- The models are not safe to share between threads, so `LockedPredictor` wraps both. Do not hold a global lock during Claude calls, which take seconds.
+- `/api/*` accepts JSON only, which also blocks cross-site posts. Show messages with `textContent`, never `innerHTML`. The content security policy forbids inline scripts and styles.
+- Admin commands are handled in `chat()`, so the web app cannot reach them. Keep it that way.
+
+**Special chat commands** (command-line version only, entered at the `Patient:` prompt):
 - `/help` — list commands (from `COMMANDS` in `chatbot.py`; also shown at startup)
 - `/bye` — exit
 - `/retrain` — reload data and retrain model
@@ -73,5 +86,6 @@ Databases loaded before Phase 1 also need `03_fix_treatment_names.sql`: Hypothyr
 
 ## Known Issues
 
+- The web app has no rate limiting or HTTPS, so it is not ready for the public internet. It needs roughly 1.5 GB of memory.
 - The dataset has no disease prevalence, so rare, serious diseases can rank first for common symptoms ("headache and vomiting" gives brain hemorrhage at about 60%).
 - Symptom extraction ignores negation, except for plainly denied warning signs. Misspelled denials ("no chest pian") still give the emergency message.
