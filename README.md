@@ -43,6 +43,20 @@ Or when in the venv
 ` python .\src\chatbot.py `
 
 
+## Running the Web App
+The same chatbot also runs as a web page:
+```
+.venv/Scripts/python.exe src/web_app.py
+```
+Then open http://127.0.0.1:8000. Press Ctrl+C to stop it.
+
+- Only your own computer can open it by default. To change the address, set TRIAGEBOT_WEB_HOST and TRIAGEBOT_WEB_PORT in src/.env.
+- There are no accounts or cookies. A conversation is kept in memory only: it is gone when the app stops, and is forgotten after 30 minutes without messages, or when you press "New conversation". Reloading the page starts a new one.
+- Messages it does not understand are not saved to exceptions.txt, unlike in the command-line version.
+- The admin commands only work in the command-line version.
+
+**It is not ready for the public internet yet.** It has no rate limiting, so with Claude on, anyone who can open it can run up costs on your API key. It also needs HTTPS in front of it.
+
 ## Interactions
 Feel free to check on the chatbot, ask about diseases, or tell it how you are feeling.
 

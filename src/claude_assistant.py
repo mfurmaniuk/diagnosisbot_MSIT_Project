@@ -26,10 +26,12 @@ TIMEOUT_SECONDS = 60
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 PRIVACY_NOTICE = ("Claude is on: your messages are sent to Anthropic's API to be answered. "
-                  "Please leave out names and other identifying details.")
+                  "Please leave out names and other identifying details. "
+                  "TriageBot does not ask for your name or add any identifying details "
+                  "to your messages.")
 
 SYSTEM_PROMPT = """\
-You are TriageBot, a chatbot in a terminal that helps people make sense of their symptoms. \
+You are TriageBot, a chatbot that helps people make sense of their symptoms. \
 You are not a doctor and never diagnose.
 
 Medical facts come only from your tools. Do not add conditions, causes, treatments, medicines \

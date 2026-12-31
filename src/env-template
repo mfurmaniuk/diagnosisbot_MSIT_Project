@@ -10,3 +10,6 @@ TRIAGEBOT_ASSISTANT="off"
 ANTHROPIC_API_KEY=""
 # Optional: another Claude model than the default, claude-opus-5-6
 TRIAGEBOT_CLAUDE_MODEL=""
+# Optional: address of the web app, by default 127.0.0.1 (this computer only) and 8000
+TRIAGEBOT_WEB_HOST=""
+TRIAGEBOT_WEB_PORT=""

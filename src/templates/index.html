@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TriageBot</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='chat.js') }}" defer></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>TriageBot</h1>
+      <button type="button" id="reset" class="secondary">New conversation</button>
+    </div>
+    <p class="emergency"><strong>Medical emergency?</strong> Call 911 or your local emergency
+      number now. In the US, call or text 988 if you are in crisis.</p>
+  </header>
+
+  <main id="log" role="log" aria-label="Conversation" tabindex="0">
+    <div class="message bot">Hello! Tell me how you are feeling, or ask about a disease. For example: "I have itching, a skin rash and a high fever."</div>
+    <noscript><div class="message bot">This page needs JavaScript to work.</div></noscript>
+  </main>
+
+  <footer>
+    <form id="form">
+      <label for="message" class="hidden">Your message</label>
+      <textarea id="message" rows="2" placeholder="How are you feeling?" autofocus></textarea>
+      <button type="submit" id="send">Send</button>
+    </form>
+    <p class="note">{{ disclaimer }}</p>
+    {% if privacy_notice %}<p class="note">{{ privacy_notice }}</p>{% endif %}
+  </footer>
+</body>
+</html>

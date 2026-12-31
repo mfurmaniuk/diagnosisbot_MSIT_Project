@@ -48,6 +48,7 @@ class BotContext:
     synonyms: dict
     severity: dict = field(default_factory=dict)
     assistant: Any = None  # ClaudeAssistant, or None for local answers only
+    log_unrecognized: bool = True  # save messages it didn't understand to exceptions.txt
 
 def load_data():
     """Load intents.json plus the disease and treatment lookups."""
@@ -200,7 +201,8 @@ def answer(inp, symptoms_found, denied, ctx, history):
         # "No chest pain" is about symptoms, even though it names none to check.
         tag, understood = "symptom_check", True
     if not understood:
-        log_exception(inp, tag)
+        if ctx.log_unrecognized:
+            log_exception(inp, tag)
         return NOT_UNDERSTOOD_MESSAGE
 
     response = ""
