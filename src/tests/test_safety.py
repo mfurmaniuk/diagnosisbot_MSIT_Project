@@ -57,7 +57,7 @@ def test_ordinary_inputs_are_not_flagged(text):
 
 
 def test_negation_still_flags_by_design():
-    # The filter intentionally over-triggers rather than risk missing an emergency.
+    # Plain denials are cut out beforehand by remove_denials(); see test_denials.py.
     assert check_red_flags("I don't have chest pain") is not None
 
 

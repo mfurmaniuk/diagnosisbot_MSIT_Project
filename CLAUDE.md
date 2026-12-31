@@ -23,7 +23,8 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 
 ## Safety Layer (`src/safety.py`)
 
-- `check_red_flags(text)` runs on raw input **before** any model in `get_response()`. A match returns an emergency (911) or crisis (988) message and bypasses the ML pipeline; it is not logged or added to history. It intentionally over-triggers (no negation handling).
+- `check_red_flags(text)` runs **before** any model in `get_response()`. A match returns an emergency (911) or crisis (988) message and bypasses the ML pipeline; it is not logged or added to history. It intentionally over-triggers.
+- `remove_denials(text)` runs before it and cuts out plainly denied warning signs ("no chest pain"), so they do not trigger; `DENIAL_REMINDER` is then added to the reply. It is a closed grammar: a clause that does not fit it exactly, any word in `_DOUBT` elsewhere in the message, diagnoses ("not a heart attack") and all self-harm phrases still trigger. When extending it, add must-still-trigger cases to `test_denials.py` first.
 - `check_symptom_red_flags(symptoms)` runs right after symptom extraction and catches emergencies the phrase rules miss ("chest pian", "my chest hurts"). Same handling: no logging, no history.
 - `with_disclaimer(response, tag)` appends the "not a medical diagnosis" disclaimer to every response whose tag is in `TRIAGE_TAGS`.
 
@@ -41,8 +42,8 @@ Tests live in `src/tests/`. `conftest.py` provides a stub router and model so `g
 
 `get_response()` in `chatbot.py` handles each message in this order:
 
-1. **Red flags** (`safety.py`) on the raw text.
-2. **Symptom extraction** (`symptoms.py`): exact phrases, then the synonyms table `db/symptom_synonyms.json`, then conservative typo matching. Longest phrase wins. No negation handling ("no fever" counts as fever). Extracted emergency symptoms also stop here.
+1. **Red flags** (`safety.py`) on the text without plainly denied warning signs. The router and Claude get the original text.
+2. **Symptom extraction** (`symptoms.py`): exact phrases, then the synonyms table `db/symptom_synonyms.json`, then conservative typo matching. Longest phrase wins. No negation handling ("no fever" counts as fever), except for denied warning signs, which are already cut out. Extracted emergency symptoms also stop here.
 3. **Intent routing** (`intent_router.py`): cosine similarity between the message and each `intents.json` pattern; the closest pattern's tag wins. Known disease names are masked first so the name does not outweigh the question. Similarity at or below `INTENT_SIMILARITY_THRESHOLD` is rejected and logged to `src/db/exceptions.txt` (git-ignored: it holds raw user messages). If symptoms were found, the message goes to `symptom_check` unless it clearly asks for disease or treatment info. Only the current message is used for routing; history is only sent to Claude.
 4. **Claude, if on** (`claude_assistant.py`): answers everything except small talk at `SMALL_TALK_SIMILARITY` or above. On any failure `AssistantUnavailable` is raised and the steps below answer instead.
 5. **Answer**: `symptom_check` uses the Keras symptom model (`symptom_model.py`) and names one disease only at `CLEAR_MATCH_CONFIDENCE` or above, otherwise it lists the top three; `disease_info` and `symptom_info` use lookups. Disease names are matched exactly, never fuzzily, because hypo-/hyperthyroidism differ by two letters.
@@ -73,4 +74,4 @@ Databases loaded before Phase 1 also need `03_fix_treatment_names.sql`: Hypothyr
 ## Known Issues
 
 - The dataset has no disease prevalence, so rare, serious diseases can rank first for common symptoms ("headache and vomiting" gives brain hemorrhage at about 60%).
-- Symptom extraction ignores negation.
+- Symptom extraction ignores negation, except for plainly denied warning signs. Misspelled denials ("no chest pian") still give the emergency message.
